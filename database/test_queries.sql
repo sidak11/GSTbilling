@@ -359,3 +359,39 @@ SELECT *
 SELECT *
   FROM v_low_stock_products
  ORDER BY shortage_qty DESC;
+
+
+-- ============================================================================
+-- SECTION 8: STAFF MANAGEMENT VIEWS (v_staff_summary & v_staff_sales_log)
+-- ============================================================================
+
+-- 8A. Summary of all cashier staff members (includes staff with 0 sales via LEFT JOIN)
+-- Expected: Returns one row per user with role = 'cashier', showing total_invoices,
+--           total_sales (excluding CANCELLED), last_sale_date, is_active, and created_by
+SELECT user_id, full_name, username, phone, email, is_active, created_by,
+       total_invoices, total_sales, last_sale_date
+  FROM v_staff_summary
+ ORDER BY total_sales DESC, user_id ASC;
+
+-- 8B. Filter active staff members only
+-- Expected: Returns active cashier accounts (is_active = 1)
+SELECT user_id, full_name, username, total_invoices, total_sales
+  FROM v_staff_summary
+ WHERE is_active = 1;
+
+-- 8C. Detailed item-level sales log across all staff (includes CANCELLED invoices)
+-- Expected: Returns one row per invoice_item with invoice_no, status, staff_full_name,
+--           customer_name, product_name, quantity, line_total, and grand_total
+SELECT invoice_id, invoice_no, invoice_date, status, user_id, staff_full_name,
+       customer_id, customer_name, product_name, quantity, line_total, grand_total
+  FROM v_staff_sales_log
+ ORDER BY invoice_date DESC, invoice_id DESC
+ LIMIT 20;
+
+-- 8D. Filter staff sales log for a specific staff member and exclude cancelled invoices
+-- Expected: Returns only non-cancelled line items billed by cashier user_id = 2 (Priya Nair)
+SELECT invoice_no, invoice_date, status, customer_name, product_name, quantity, line_total, grand_total
+  FROM v_staff_sales_log
+ WHERE user_id = 2
+   AND status <> 'CANCELLED'
+ ORDER BY invoice_date DESC, invoice_id DESC;

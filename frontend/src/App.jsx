@@ -13,6 +13,9 @@ import NewInvoicePage from './pages/NewInvoicePage';
 import PaymentsPage from './pages/PaymentsPage';
 import ProductsPage from './pages/ProductsPage';
 import ReportsPage from './pages/ReportsPage';
+import StaffDetailPage from './pages/StaffDetailPage';
+import StaffPage from './pages/StaffPage';
+import StaffSalesPage from './pages/StaffSalesPage';
 import './App.css';
 
 function App() {
@@ -43,6 +46,30 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={['admin']}>
                   <ReportsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/app/staff"
+              element={
+                <ProtectedRoute allowedRoles={['admin']}>
+                  <StaffPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/app/staff/:id"
+              element={
+                <ProtectedRoute allowedRoles={['admin']}>
+                  <StaffDetailPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/app/staff-sales"
+              element={
+                <ProtectedRoute allowedRoles={['admin']}>
+                  <StaffSalesPage />
                 </ProtectedRoute>
               }
             />

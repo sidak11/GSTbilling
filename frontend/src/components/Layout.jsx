@@ -12,6 +12,7 @@ const PRIMARY_NAV_ITEMS = [
 const MORE_NAV_ITEMS = [
   { to: '/payments', label: 'Payments', icon: 'payments' },
   { to: '/inventory', label: 'Inventory', icon: 'inventory' },
+  { to: '/app/staff', label: 'Staff', icon: 'staff', adminOnly: true },
   { to: '/reports', label: 'Reports', icon: 'reports', adminOnly: true },
 ];
 
@@ -24,6 +25,9 @@ const PAGE_TITLES = [
   { prefix: '/products', title: 'Products' },
   { prefix: '/payments', title: 'Payments' },
   { prefix: '/inventory', title: 'Inventory' },
+  { prefix: '/app/staff-sales', title: 'Staff Sales Log' },
+  { prefix: '/app/staff/', title: 'Staff Profile' },
+  { prefix: '/app/staff', title: 'Staff Management' },
   { prefix: '/reports', title: 'Reports' },
 ];
 
@@ -86,6 +90,15 @@ const NavIcon = ({ name }) => {
           <line x1="6" y1="20" x2="6" y2="14" />
         </svg>
       );
+    case 'staff':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
     case 'logout':
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -119,9 +132,9 @@ const Layout = () => {
   const displayName = user?.full_name || user?.username || 'User';
 
   const visibleMoreItems = MORE_NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
-  const isMoreRouteActive = visibleMoreItems.some((item) =>
-    location.pathname.startsWith(item.to),
-  );
+  const isMoreRouteActive =
+    visibleMoreItems.some((item) => location.pathname.startsWith(item.to)) ||
+    (isAdmin && location.pathname.startsWith('/app/staff-sales'));
 
   const matchedTitle = PAGE_TITLES.find((entry) => location.pathname.startsWith(entry.prefix));
   const pageTitle = matchedTitle ? matchedTitle.title : 'Dashboard';

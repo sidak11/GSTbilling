@@ -47,7 +47,7 @@ const login = async (req, res, next) => {
     }
 
     if (!user.is_active) {
-      throw new AppError('Account is disabled. Contact an administrator.', 403);
+      throw new AppError('Account deactivated. Contact the admin.', 403);
     }
 
     const isMatch = await bcrypt.compare(password, user.password_hash);
@@ -121,7 +121,7 @@ const getMe = async (req, res, next) => {
     }
 
     if (!user.is_active) {
-      throw new AppError('Account is disabled', 403);
+      throw new AppError('Account deactivated. Contact the admin.', 403);
     }
 
     return sendSuccess(res, { user }, 'Authenticated user fetched');
