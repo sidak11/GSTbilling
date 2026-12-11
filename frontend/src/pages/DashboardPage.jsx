@@ -1,0 +1,216 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import api from '../api/axios';
+import { useAuth } from '../context/authContextValue';
+
+const formatCurrency = (val) => `₹${Number(val || 0).toLocaleString('en-IN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})}`;
+
+const shortLabel = (name, max = 18) => {
+  if (!name) return '';
+  return name.length > max ? `${name.slice(0, max - 1)}…` : name;
+};
+
+const DashboardPage = () => {
+  const { user } = useAuth();
+  const isAdmin = String(user?.role || '').toLowerCase() === 'admin';
+  const [analytics, setAnalytics] = useState({
+    kpis: {
+      today_sales: 0,
+      today_invoices: 0,
+      month_sales: 0,
+      month_invoices: 0,
+      total_outstanding: 0,
+      open_invoices: 0,
+      low_stock_count: 0,
+    },
+    monthly_sales: [],
+    top_products: [],
+  });
+  const [loading, setLoading] = useState(() => isAdmin);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+
+    let active = true;
+
+    api
+      .get('/reports/dashboard')
+      .then((res) => {
+        if (active && res.data?.data) {
+          setAnalytics(res.data.data);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err.response?.data?.message || 'Failed to load dashboard analytics.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
+
+  const { kpis, monthly_sales: monthlySales, top_products: topProducts } = analytics;
+  const barChartData = topProducts.map((p) => ({
+    ...p,
+    short_name: shortLabel(p.product_name, 16),
+  }));
+
+  return (
+    <div className="dashboard-stack">
+      <section className="dashboard-hero toolbar">
+        <div>
+          <h2>Welcome, {user?.full_name || user?.username}</h2>
+        </div>
+        <div className="toolbar-actions">
+          <Link to="/invoices/new" className="btn-hero-action">
+            + New Invoice
+          </Link>
+        </div>
+      </section>
+
+      {error && <div className="alert-error">{error}</div>}
+
+      {isAdmin ? (
+        <>
+          <section className="grid-cards">
+            <div className="card kpi-card-primary">
+              <div className="card-label">Today&apos;s Sales</div>
+              <div className="card-value">{formatCurrency(kpis.today_sales)}</div>
+              <div className="cell-sub">{kpis.today_invoices} invoice(s) today</div>
+            </div>
+
+            <div className="card kpi-card-success">
+              <div className="card-label">This Month&apos;s Sales</div>
+              <div className="card-value">{formatCurrency(kpis.month_sales)}</div>
+              <div className="cell-sub">{kpis.month_invoices} invoice(s) this month</div>
+            </div>
+
+            <Link to="/payments" className="card kpi-card-primary card-interactive">
+              <div className="card-label">Total Outstanding</div>
+              <div className="card-value">{formatCurrency(kpis.total_outstanding)}</div>
+              <div className="cell-sub">{kpis.open_invoices} open invoice(s) &rarr;</div>
+            </Link>
+
+            <Link to="/inventory" className="card kpi-card-success card-interactive">
+              <div className="card-label">Low Stock Alerts</div>
+              <div className="card-value">{kpis.low_stock_count}</div>
+              <div className="cell-sub">Products at or below reorder level &rarr;</div>
+            </Link>
+          </section>
+
+          <section className="charts-grid">
+            <div className="card">
+              <h3 className="section-title">Monthly Sales Trend</h3>
+              {loading ? (
+                <div className="table-empty">Loading chart...</div>
+              ) : monthlySales.length === 0 ? (
+                <div className="table-empty">No monthly sales data yet.</div>
+              ) : (
+                <div className="chart-container">
+                  <ResponsiveContainer width="100%" height={280}>
+                    <LineChart data={monthlySales} margin={{ top: 10, right: 16, left: 8, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                      <XAxis dataKey="billing_month" tick={{ fontSize: 12 }} />
+                      <YAxis tick={{ fontSize: 12 }} />
+                      <Tooltip formatter={(value) => formatCurrency(value)} />
+                      <Legend />
+                      <Line
+                        type="monotone"
+                        dataKey="gross_revenue"
+                        name="Gross Sales"
+                        stroke="var(--primary)"
+                        strokeWidth={3}
+                        dot={{ r: 4, fill: 'var(--primary)' }}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="total_taxable_value"
+                        name="Taxable Value"
+                        stroke="var(--success)"
+                        strokeWidth={2.5}
+                        dot={{ r: 3, fill: 'var(--success)' }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+
+            <div className="card">
+              <h3 className="section-title">Top 5 Products by Revenue</h3>
+              {loading ? (
+                <div className="table-empty">Loading chart...</div>
+              ) : barChartData.length === 0 ? (
+                <div className="table-empty">No product sales data yet.</div>
+              ) : (
+                <div className="chart-container">
+                  <ResponsiveContainer width="100%" height={280}>
+                    <BarChart data={barChartData} margin={{ top: 10, right: 16, left: 8, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                      <XAxis dataKey="short_name" tick={{ fontSize: 11 }} />
+                      <YAxis tick={{ fontSize: 12 }} />
+                      <Tooltip
+                        formatter={(value) => formatCurrency(value)}
+                        labelFormatter={(_, payload) => payload?.[0]?.payload?.product_name || ''}
+                      />
+                      <Bar
+                        dataKey="total_revenue"
+                        name="Revenue"
+                        fill="var(--primary)"
+                        radius={[6, 6, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+          </section>
+        </>
+      ) : (
+        <section className="card">
+          <h3>Staff Workspace</h3>
+          <p className="muted-text">
+            Use Quick Navigation below to manage customers, products, stock purchases, invoices,
+            and customer payments. Financial reports and record deletion are restricted to
+            administrators.
+          </p>
+        </section>
+      )}
+
+      <section className="card">
+        <h3>Quick Navigation</h3>
+        <div className="quick-links">
+          <Link to="/customers" className="quick-link-chip">Customers</Link>
+          <Link to="/products" className="quick-link-chip">Products</Link>
+          <Link to="/inventory" className="quick-link-chip">Inventory</Link>
+          <Link to="/invoices" className="quick-link-chip">Invoices</Link>
+          <Link to="/payments" className="quick-link-chip">Payments</Link>
+          {isAdmin && <Link to="/reports" className="quick-link-chip">Reports</Link>}
+        </div>
+      </section>
+    </div>
+  );
+};
+
+export default DashboardPage;

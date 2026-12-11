@@ -1,0 +1,11 @@
+{
+  "name": "gst-billing-inventory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Root scripts to run backend and frontend together",
+  "scripts": {
+    "backend": "npm --prefix backend run dev",
+    "frontend": "npm --prefix frontend run dev",
+    "dev": "node -e \"const { spawn } = require('child_process'); const procs = ['backend', 'frontend'].map(dir => spawn('npm', ['run', 'dev'], { cwd: dir, stdio: 'inherit', shell: true })); process.on('SIGINT', () => { procs.forEach(p => p.kill()); process.exit(); });\""
+  }
+}
