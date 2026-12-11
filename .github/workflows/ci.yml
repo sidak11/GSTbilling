@@ -16,7 +16,6 @@ jobs:
         ports:
           - 3306:3306
         options: >-
-          --log-bin-trust-function-creators=1
           --health-cmd="mysqladmin ping -h localhost -uroot -proot_test_password"
           --health-interval=10s
           --health-timeout=5s
@@ -36,6 +35,11 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: npm ci
+
+      - name: Enable MySQL trigger creation
+        working-directory: backend
+        run: >-
+          node -e "const m=require('mysql2/promise');(async()=>{const c=await m.createConnection({host:'127.0.0.1',port:3306,user:'root',password:'root_test_password'});await c.query('SET GLOBAL log_bin_trust_function_creators = 1');await c.end();})()"
 
       - name: Run Jest API & unit test suite
         working-directory: backend
