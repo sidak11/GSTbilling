@@ -24,12 +24,14 @@ import StaffPage from './pages/StaffPage';
 import StaffSalesPage from './pages/StaffSalesPage';
 import SuppliersPage from './pages/SuppliersPage';
 import './App.css';
+import LandingPage from './pages/LandingPage';
 
 function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
         <Routes>
+          <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
 
           <Route
@@ -103,7 +105,6 @@ function App() {
             />
           </Route>
 
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </BrowserRouter>
