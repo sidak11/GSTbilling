@@ -28,8 +28,8 @@ const NewInvoicePage = () => {
     let active = true;
 
     Promise.all([
-      api.get('/customers'),
-      api.get('/products'),
+      api.get('/customers', { params: { limit: 100 } }),
+      api.get('/products', { params: { limit: 100 } }),
       api.get('/invoices/business-settings'),
     ])
       .then(([custRes, prodRes, bizRes]) => {
@@ -80,12 +80,10 @@ const NewInvoicePage = () => {
   }, [business, selectedCustomer]);
 
   const preview = useMemo(() => {
-    let subtotal = 0;
-    let cgstTotal = 0;
-    let sgstTotal = 0;
-    let igstTotal = 0;
+    let preDiscountSubtotal = 0;
+    let lastValidIndex = -1;
 
-    const linePreviews = items.map((row) => {
+    const drafts = items.map((row, idx) => {
       const product = productMap.get(String(row.product_id));
       const qty = Math.max(0, Number.parseInt(row.quantity, 10) || 0);
 
@@ -95,6 +93,45 @@ const NewInvoicePage = () => {
           quantity: qty,
           unitPrice: 0,
           gstRate: 0,
+          grossAmount: 0,
+          valid: false,
+        };
+      }
+
+      const unitPrice = round2(product.selling_price);
+      const gstRate = round2(product.gst_rate);
+      const grossAmount = round2(unitPrice * qty);
+      preDiscountSubtotal = round2(preDiscountSubtotal + grossAmount);
+      lastValidIndex = idx;
+
+      return {
+        product,
+        quantity: qty,
+        unitPrice,
+        gstRate,
+        grossAmount,
+        valid: true,
+      };
+    });
+
+    const rawDiscount = Math.max(0, round2(Number(discountAmount) || 0));
+    const discountExceedsSubtotal = rawDiscount > preDiscountSubtotal;
+    const effectiveDiscount = discountExceedsSubtotal ? preDiscountSubtotal : rawDiscount;
+
+    let allocatedDiscount = 0;
+    let subtotal = 0;
+    let cgstTotal = 0;
+    let sgstTotal = 0;
+    let igstTotal = 0;
+
+    const linePreviews = drafts.map((draft, idx) => {
+      if (!draft.valid) {
+        return {
+          product: draft.product,
+          quantity: draft.quantity,
+          unitPrice: 0,
+          gstRate: 0,
+          lineDiscount: 0,
           taxable: 0,
           cgst: 0,
           sgst: 0,
@@ -104,12 +141,25 @@ const NewInvoicePage = () => {
         };
       }
 
-      const unitPrice = round2(product.selling_price);
-      const gstRate = round2(product.gst_rate);
-      const taxable = round2(unitPrice * qty);
-      const cgst = isInterstate ? 0 : round2((taxable * gstRate) / 200);
-      const sgst = isInterstate ? 0 : round2((taxable * gstRate) / 200);
-      const igst = isInterstate ? round2((taxable * gstRate) / 100) : 0;
+      let lineDiscount = 0;
+      if (effectiveDiscount > 0 && preDiscountSubtotal > 0) {
+        if (idx === lastValidIndex) {
+          lineDiscount = round2(effectiveDiscount - allocatedDiscount);
+        } else {
+          const rawShare = round2((draft.grossAmount / preDiscountSubtotal) * effectiveDiscount);
+          lineDiscount = Math.min(
+            draft.grossAmount,
+            Math.max(0, rawShare),
+            round2(effectiveDiscount - allocatedDiscount),
+          );
+          allocatedDiscount = round2(allocatedDiscount + lineDiscount);
+        }
+      }
+
+      const taxable = round2(draft.grossAmount - lineDiscount);
+      const cgst = isInterstate ? 0 : round2((taxable * draft.gstRate) / 200);
+      const sgst = isInterstate ? 0 : round2((taxable * draft.gstRate) / 200);
+      const igst = isInterstate ? round2((taxable * draft.gstRate) / 100) : 0;
       const lineTotal = round2(taxable + cgst + sgst + igst);
 
       subtotal = round2(subtotal + taxable);
@@ -118,31 +168,33 @@ const NewInvoicePage = () => {
       igstTotal = round2(igstTotal + igst);
 
       return {
-        product,
-        quantity: qty,
-        unitPrice,
-        gstRate,
+        product: draft.product,
+        quantity: draft.quantity,
+        unitPrice: draft.unitPrice,
+        gstRate: draft.gstRate,
+        lineDiscount,
         taxable,
         cgst,
         sgst,
         igst,
         lineTotal,
-        exceedsStock: qty > product.stock_qty,
+        exceedsStock: draft.quantity > draft.product.stock_qty,
       };
     });
 
-    const discount = Math.max(0, round2(Number(discountAmount) || 0));
     const totalTax = round2(cgstTotal + sgstTotal + igstTotal);
-    const grandTotal = round2(Math.max(0, subtotal + totalTax - discount));
+    const grandTotal = round2(subtotal + totalTax);
 
     return {
       linePreviews,
+      preDiscountSubtotal,
       subtotal,
       cgstTotal,
       sgstTotal,
       igstTotal,
       totalTax,
-      discount,
+      discount: rawDiscount,
+      discountExceedsSubtotal,
       grandTotal,
     };
   }, [items, productMap, isInterstate, discountAmount]);
@@ -186,9 +238,13 @@ const NewInvoicePage = () => {
       return;
     }
 
-    const discount = Number(discountAmount || 0);
+    const discount = round2(Number(discountAmount || 0));
     if (!Number.isFinite(discount) || discount < 0) {
       setSubmitError('Discount must be a non-negative amount.');
+      return;
+    }
+    if (discount > preview.preDiscountSubtotal) {
+      setSubmitError('Discount cannot exceed total pre-discount taxable value.');
       return;
     }
 
@@ -302,6 +358,11 @@ const NewInvoicePage = () => {
                   value={discountAmount}
                   onChange={(e) => setDiscountAmount(e.target.value)}
                 />
+                {preview.discountExceedsSubtotal && (
+                  <div className="cell-error">
+                    Discount cannot exceed pre-discount subtotal ({formatCurrency(preview.preDiscountSubtotal)}).
+                  </div>
+                )}
               </div>
 
               <div className="form-group">
@@ -334,6 +395,7 @@ const NewInvoicePage = () => {
                     <th>Product</th>
                     <th style={{ width: 100 }}>Qty</th>
                     <th>Rate</th>
+                    <th>Discount</th>
                     <th>Taxable</th>
                     <th>{isInterstate ? 'IGST' : 'CGST + SGST'}</th>
                     <th>Line Total</th>
@@ -383,6 +445,9 @@ const NewInvoicePage = () => {
                           <div>{formatCurrency(line.unitPrice)}</div>
                           <div className="cell-sub">{line.gstRate}% GST</div>
                         </td>
+                        <td>
+                          {line.lineDiscount > 0 ? `-${formatCurrency(line.lineDiscount)}` : formatCurrency(0)}
+                        </td>
                         <td>{formatCurrency(line.taxable)}</td>
                         <td>
                           {isInterstate ? (
@@ -421,8 +486,20 @@ const NewInvoicePage = () => {
               <span>Supply Type</span>
               <strong>{isInterstate ? 'Inter-State' : 'Intra-State'}</strong>
             </div>
+            {preview.discount > 0 && (
+              <>
+                <div className="summary-row">
+                  <span>Subtotal (Before Discount)</span>
+                  <span>{formatCurrency(preview.preDiscountSubtotal)}</span>
+                </div>
+                <div className="summary-row">
+                  <span>Discount</span>
+                  <span>-{formatCurrency(preview.discount)}</span>
+                </div>
+              </>
+            )}
             <div className="summary-row">
-              <span>Subtotal (Taxable)</span>
+              <span>Taxable value after discount</span>
               <span>{formatCurrency(preview.subtotal)}</span>
             </div>
 
@@ -448,13 +525,6 @@ const NewInvoicePage = () => {
               <span>Total Tax</span>
               <span>{formatCurrency(preview.totalTax)}</span>
             </div>
-
-            {preview.discount > 0 && (
-              <div className="summary-row">
-                <span>Discount</span>
-                <span>-{formatCurrency(preview.discount)}</span>
-              </div>
-            )}
 
             <div className="summary-divider" />
 

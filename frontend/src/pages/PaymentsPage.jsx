@@ -17,6 +17,8 @@ const formatDate = (v) => (v ? String(v).slice(0, 10) : '—');
 const PaymentsPage = () => {
   const [outstanding, setOutstanding] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, total_pages: 1 });
   const [modeFilter, setModeFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState('');
@@ -30,18 +32,21 @@ const PaymentsPage = () => {
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const loadData = useCallback(async (activeModeFilter = '') => {
+  const loadData = useCallback(async (activeModeFilter = '', targetPage = 1) => {
     setLoading(true);
     setPageError('');
     try {
+      const payParams = { page: targetPage, limit: 20 };
+      if (activeModeFilter) payParams.mode = activeModeFilter;
       const [outRes, payRes] = await Promise.all([
         api.get('/payments/outstanding'),
-        api.get('/payments', {
-          params: activeModeFilter ? { mode: activeModeFilter } : {},
-        }),
+        api.get('/payments', { params: payParams }),
       ]);
       setOutstanding(outRes.data?.data?.outstanding || []);
       setPayments(payRes.data?.data?.payments || []);
+      setPagination(
+        payRes.data?.data?.pagination || { page: 1, limit: 20, total: 0, total_pages: 1 },
+      );
     } catch (err) {
       setPageError(err.response?.data?.message || 'Failed to load payment records.');
     } finally {
@@ -51,14 +56,19 @@ const PaymentsPage = () => {
 
   useEffect(() => {
     let active = true;
+    const payParams = { page, limit: 20 };
+    if (modeFilter) payParams.mode = modeFilter;
     Promise.all([
       api.get('/payments/outstanding'),
-      api.get('/payments', { params: modeFilter ? { mode: modeFilter } : {} }),
+      api.get('/payments', { params: payParams }),
     ])
       .then(([outRes, payRes]) => {
         if (!active) return;
         setOutstanding(outRes.data?.data?.outstanding || []);
         setPayments(payRes.data?.data?.payments || []);
+        setPagination(
+          payRes.data?.data?.pagination || { page: 1, limit: 20, total: 0, total_pages: 1 },
+        );
       })
       .catch((err) => {
         if (active) {
@@ -72,7 +82,7 @@ const PaymentsPage = () => {
     return () => {
       active = false;
     };
-  }, [modeFilter]);
+  }, [modeFilter, page]);
 
   const openPaymentModal = (inv) => {
     setSelectedInvoice(inv);
@@ -118,7 +128,7 @@ const PaymentsPage = () => {
         notes: notes.trim() || null,
       });
       setSelectedInvoice(null);
-      await loadData(modeFilter);
+      await loadData(modeFilter, page);
     } catch (err) {
       setFormError(err.response?.data?.message || 'Failed to record payment.');
     } finally {
@@ -143,7 +153,7 @@ const PaymentsPage = () => {
         </div>
         <div className="card">
           <div className="card-label">Recorded Transactions</div>
-          <div className="card-value">{payments.length}</div>
+          <div className="card-value">{pagination.total}</div>
         </div>
       </section>
 
@@ -211,6 +221,32 @@ const PaymentsPage = () => {
             </table>
           </div>
         )}
+
+        {!loading && pagination.total > 0 && (
+          <div className="pagination-bar">
+            <div className="muted-text">
+              Showing page {pagination.page} of {pagination.total_pages} ({pagination.total} total)
+            </div>
+            <div className="action-group">
+              <button
+                type="button"
+                className="btn-sm btn-secondary"
+                disabled={pagination.page <= 1}
+                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="btn-sm btn-secondary"
+                disabled={pagination.page >= pagination.total_pages}
+                onClick={() => setPage((prev) => prev + 1)}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="card table-card">
@@ -219,7 +255,10 @@ const PaymentsPage = () => {
           <select
             className="filter-select"
             value={modeFilter}
-            onChange={(e) => setModeFilter(e.target.value)}
+            onChange={(e) => {
+              setModeFilter(e.target.value);
+              setPage(1);
+            }}
             aria-label="Filter payments by mode"
           >
             <option value="">All Modes</option>
@@ -282,6 +321,32 @@ const PaymentsPage = () => {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {!loading && pagination.total > 0 && (
+          <div className="pagination-bar">
+            <div className="muted-text">
+              Showing page {pagination.page} of {pagination.total_pages} ({pagination.total} total)
+            </div>
+            <div className="action-group">
+              <button
+                type="button"
+                className="btn-sm btn-secondary"
+                disabled={pagination.page <= 1}
+                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="btn-sm btn-secondary"
+                disabled={pagination.page >= pagination.total_pages}
+                onClick={() => setPage((prev) => prev + 1)}
+              >
+                Next
+              </button>
+            </div>
           </div>
         )}
       </section>

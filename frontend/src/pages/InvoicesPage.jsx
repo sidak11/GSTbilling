@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
 import ConfirmDeleteModal from '../components/ConfirmDeleteModal';
+import { useAuth } from '../context/authContextValue';
 
 const STATUS_BADGE_MAP = {
   PAID: 'badge-success',
@@ -18,7 +19,11 @@ const formatDate = (value) => {
 const formatCurrency = (value) => `₹${Number(value || 0).toFixed(2)}`;
 
 const InvoicesPage = () => {
+  const { user } = useAuth();
+  const isAdmin = String(user?.role || '').toLowerCase() === 'admin';
   const [invoices, setInvoices] = useState([]);
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, total_pages: 1 });
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [fromDate, setFromDate] = useState('');
@@ -33,7 +38,7 @@ const InvoicesPage = () => {
     setLoading(true);
     setPageError('');
     try {
-      const params = {};
+      const params = { page, limit: 20 };
       if (search.trim()) params.search = search.trim();
       if (statusFilter) params.status = statusFilter;
       if (fromDate) params.from_date = fromDate;
@@ -41,17 +46,20 @@ const InvoicesPage = () => {
 
       const res = await api.get('/invoices', { params });
       setInvoices(res.data?.data?.invoices || []);
+      setPagination(
+        res.data?.data?.pagination || { page: 1, limit: 20, total: 0, total_pages: 1 },
+      );
     } catch (err) {
       setPageError(err.response?.data?.message || 'Failed to load invoices.');
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter, fromDate, toDate]);
+  }, [page, search, statusFilter, fromDate, toDate]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       fetchInvoices();
-    }, 200);
+    }, 300);
     return () => clearTimeout(timer);
   }, [fetchInvoices]);
 
@@ -60,6 +68,7 @@ const InvoicesPage = () => {
     setStatusFilter('');
     setFromDate('');
     setToDate('');
+    setPage(1);
   };
 
   const handleConfirmCancel = async () => {
@@ -86,14 +95,20 @@ const InvoicesPage = () => {
             className="search-input"
             placeholder="Search invoice # or customer..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             aria-label="Search invoices"
           />
 
           <select
             className="filter-select"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
             aria-label="Filter by invoice status"
           >
             <option value="">All Statuses</option>
@@ -107,7 +122,10 @@ const InvoicesPage = () => {
             type="date"
             className="filter-select"
             value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
+            onChange={(e) => {
+              setFromDate(e.target.value);
+              setPage(1);
+            }}
             aria-label="From date"
             title="From date"
           />
@@ -116,7 +134,10 @@ const InvoicesPage = () => {
             type="date"
             className="filter-select"
             value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
+            onChange={(e) => {
+              setToDate(e.target.value);
+              setPage(1);
+            }}
             aria-label="To date"
             title="To date"
           />
@@ -196,7 +217,10 @@ const InvoicesPage = () => {
                         <Link to={`/invoices/${inv.id}`} className="btn-sm btn-secondary">
                           View
                         </Link>
-                        {inv.status !== 'CANCELLED' && (
+                        {isAdmin &&
+                          inv.status !== 'CANCELLED' &&
+                          Number(inv.paid_amount || 0) === 0 &&
+                          Number(inv.credit_notes_total || 0) === 0 && (
                           <button
                             type="button"
                             className="btn-sm btn-danger-outline"
@@ -214,6 +238,32 @@ const InvoicesPage = () => {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {!loading && pagination.total > 0 && (
+          <div className="pagination-bar">
+            <div className="muted-text">
+              Showing page {pagination.page} of {pagination.total_pages} ({pagination.total} total)
+            </div>
+            <div className="action-group">
+              <button
+                type="button"
+                className="btn-sm btn-secondary"
+                disabled={pagination.page <= 1}
+                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="btn-sm btn-secondary"
+                disabled={pagination.page >= pagination.total_pages}
+                onClick={() => setPage((prev) => prev + 1)}
+              >
+                Next
+              </button>
+            </div>
           </div>
         )}
       </div>

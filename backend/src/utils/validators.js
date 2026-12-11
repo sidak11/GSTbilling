@@ -1,6 +1,7 @@
 const { AppError } = require('./apiResponse');
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+const GSTIN_CHARSET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const STATE_CODE_REGEX = /^[0-9]{2}$/;
 const PHONE_REGEX = /^[0-9+\-\s()]{7,20}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -48,6 +49,24 @@ const optionalString = (value, maxLength = 255) => {
 };
 
 /**
+ * Compute and verify the 15th check character of an Indian GSTIN using the official Mod-36 checksum.
+ */
+const isValidGstinChecksum = (gstin) => {
+  if (!GSTIN_REGEX.test(gstin)) return false;
+
+  let sum = 0;
+  for (let i = 0; i < 14; i += 1) {
+    const code = GSTIN_CHARSET.indexOf(gstin[i]);
+    if (code === -1) return false;
+    const product = code * ((i % 2) + 1);
+    sum += Math.floor(product / 36) + (product % 36);
+  }
+
+  const expectedCheckChar = GSTIN_CHARSET[(36 - (sum % 36)) % 36];
+  return gstin[14] === expectedCheckChar;
+};
+
+/**
  * Validate optional 15-character Indian GSTIN (nullable when omitted/empty).
  */
 const validateOptionalGstin = (value) => {
@@ -56,11 +75,43 @@ const validateOptionalGstin = (value) => {
   if (!normalized) return null;
   if (!GSTIN_REGEX.test(normalized)) {
     throw new AppError(
-      'GSTIN must be a valid 15-character format (e.g. 27AABCA1234F1Z5)',
+      'GSTIN must be a valid 15-character format (e.g. 27AABCA1234F1Z9)',
+      400,
+    );
+  }
+  if (!isValidGstinChecksum(normalized)) {
+    throw new AppError(
+      'GSTIN check digit is invalid. Please verify the 15-character GSTIN.',
       400,
     );
   }
   return normalized;
+};
+
+/**
+ * Validate required 15-character Indian GSTIN (e.g. for business_settings).
+ */
+const validateRequiredGstin = (value) => {
+  const normalized = validateOptionalGstin(value);
+  if (!normalized) {
+    throw new AppError('GSTIN is required', 400);
+  }
+  return normalized;
+};
+
+/**
+ * Verify that when a GSTIN is provided, its first 2 digits match the 2-digit state code.
+ */
+const validateGstinStateMatch = (gstin, stateCode) => {
+  if (!gstin) return;
+  const gstinPrefix = String(gstin).trim().toUpperCase().slice(0, 2);
+  const normalizedState = String(stateCode || '').trim();
+  if (gstinPrefix !== normalizedState) {
+    throw new AppError(
+      `GSTIN state prefix (${gstinPrefix}) must match state code (${normalizedState})`,
+      400,
+    );
+  }
 };
 
 /**
@@ -190,10 +241,13 @@ module.exports = {
   GSTIN_REGEX,
   STATE_CODE_REGEX,
   ALLOWED_GST_RATES,
+  isValidGstinChecksum,
   validatePositiveId,
   requireString,
   optionalString,
   validateOptionalGstin,
+  validateRequiredGstin,
+  validateGstinStateMatch,
   validateOptionalEmail,
   validatePhone,
   validatePincode,

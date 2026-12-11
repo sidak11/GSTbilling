@@ -1,6 +1,6 @@
 # Database Normalization Explanation (1NF, 2NF, 3NF)
 
-The `gst_billing` schema is normalized up to **Third Normal Form (3NF)** to eliminate redundant storage, update anomalies, and insertion/deletion anomalies, while preserving intentional tax-compliance snapshots where legally required.
+The `gst_billing` schema is normalized up to **Third Normal Form (3NF)** across all 17 tables to eliminate redundant storage, update anomalies, and insertion/deletion anomalies, while preserving intentional audit and GST-compliance snapshots where legally required.
 
 ---
 
@@ -9,24 +9,21 @@ The `gst_billing` schema is normalized up to **Third Normal Form (3NF)** to elim
 **Rule:** Every column must hold **atomic (indivisible) values**, there must be **no repeating groups or comma-separated lists**, and each table must have a **primary key**.
 
 ### How `gst_billing` satisfies 1NF
-- Every table (`users`, `business_settings`, `customers`, `categories`, `products`, `invoices`, `invoice_items`, `payments`, `stock_movements`) defines an explicit `AUTO_INCREMENT` surrogate primary key (`id`).
-- Invoice line items are **not** stored as comma-separated product IDs/quantities inside `invoices`; instead, each item is stored as its own atomic row in `invoice_items`.
-- Multiple payments for a single invoice are **not** stored as repeating columns (`payment1`, `payment2`) inside `invoices`; each installment is a separate row in `payments`.
-- Customer address fields (`address`, `city`, `state`, `state_code`, `pincode`) and user identifiers (`username`, `full_name`, `email`) are stored as distinct atomic columns.
+- Every entity table defines an explicit `AUTO_INCREMENT` surrogate primary key (`id`), while `invoice_sequences` defines the composite primary key `(prefix, fy)`.
+- Invoice line items (`invoice_items`), credit note return lines (`credit_note_items`), and vendor purchase lines (`purchase_items`) are stored as separate atomic rows rather than comma-separated arrays inside header tables.
+- Customer installment receipts (`payments`), supplier payouts (`supplier_payments`), and post-supply adjustments (`credit_notes`) are each normalized into individual child rows instead of repeating `payment_1`, `payment_2`, or `return_qty` columns.
+- Customer/supplier address attributes (`address`, `city`, `state`, `state_code`, `pincode`) and user identifiers (`username`, `full_name`, `email`, `phone`) are stored as atomic columns.
 
 ---
 
 ## 2. Second Normal Form (2NF)
 
-**Rule:** The table must be in **1NF**, and **every non-key attribute must be fully functionally dependent on the entire primary key** (no partial dependencies on part of a composite key).
+**Rule:** The table must be in **1NF**, and **every non-key attribute must be fully functionally dependent on the entire primary key** (no partial dependencies on a subset of a composite key).
 
 ### How `gst_billing` satisfies 2NF
-- If `invoice_items` used a composite key `(invoice_id, product_id)` and stored `customer_id` or `invoice_date`, those columns would depend only on `invoice_id` (a partial dependency), and `product_name` or `hsn_code` would depend only on `product_id`.
-- Instead:
-  - Invoice-level attributes (`invoice_number`, `customer_id`, `invoice_date`, `supply_type`, `status`) live in `invoices`.
-  - Product-level attributes (`sku`, `name`, `hsn_code`, `unit`, `category_id`) live in `products`.
-  - `invoice_items` uses a single-column primary key `id` and only stores attributes dependent on that specific line item (`invoice_id`, `product_id`, `quantity`, `unit_price`, `taxable_amount`, `cgst_amount`, `sgst_amount`, `igst_amount`, `line_total`).
-- Similarly, `stock_movements` isolates each stock change event (`product_id`, `change_qty`, `movement_type`, `reference_id`) from `products`, avoiding partial dependencies.
+- **Child line tables (`invoice_items`, `credit_note_items`, `purchase_items`):** Use a surrogate primary key `id` and store only attributes specific to that transaction line (`quantity`, `unit_price`/`unit_cost`, `discount_amount`, `taxable_amount`, tax split, `line_total`). Parent header fields (`invoice_date`, `customer_id`) stay in `invoices`, and catalog fields (`name`, `hsn_code`, `unit`) stay in `products`.
+- **Counter table `invoice_sequences(prefix, fy, last_no)`:** Its only non-key column `last_no` depends on the **entire** composite primary key `(prefix, fy)`—different prefixes (`INV`, `CN`, `PUR`) and different financial years (`2026-27`, `2027-28`) each maintain an independent counter with zero partial dependency.
+- **Ledger table `stock_movements`:** Separates stock change events (`product_id`, `change_qty`, `movement_type`, `reference_type`, `reference_id`) from `products` so current balance and historical movement reasons are cleanly separated.
 
 ---
 
@@ -35,17 +32,27 @@ The `gst_billing` schema is normalized up to **Third Normal Form (3NF)** to elim
 **Rule:** The table must be in **2NF**, and **no non-key attribute may be transitively dependent on the primary key** through another non-key attribute.
 
 ### How `gst_billing` satisfies 3NF
-- **Category extraction (`categories` table):** Storing `category_name` and `category_description` inside `products` would create a transitive dependency (`product_id → category_name → category_description`). Extracting `categories(id, name, description)` and referencing `products.category_id` removes duplication and update anomalies.
-- **Customer extraction (`customers` table):** Storing `customer_name`, `customer_gstin`, `customer_state`, and `customer_state_code` directly in `invoices` would create transitive dependencies (`invoice_id → customer_id → customer_state_code`). Extracting `customers` ensures updating a customer's phone or address updates it in one place.
-- **Seller profile extraction (`business_settings` table):** Seller `gstin`, `business_name`, and `state_code` are stored once in `business_settings` rather than repeated on every invoice row.
-- **User extraction (`users` table):** `created_by` (in `invoices`) and `recorded_by` (in `payments`) reference `users.id` instead of duplicating staff names/emails across transactions.
+- **Category extraction (`categories`):** Extracting `(id, name, description)` from `products` eliminates the transitive dependency `product_id → category_name → category_description`.
+- **Party extraction (`customers`, `suppliers`):** Invoices reference `customer_id` and purchases reference `supplier_id` so buyer/vendor addresses, GSTINs, and state codes are maintained in one place without repeating them on every invoice or purchase bill.
+- **Seller configuration extraction (`business_settings`):** Seller GSTIN, legal name, state code, UPI VPA, bank details, and terms live in `business_settings` instead of being duplicated on each invoice.
+- **User extraction (`users`):** Transactions reference `created_by` / `recorded_by`, and `users.created_by` tracks staff creation hierarchy via a self-referencing foreign key.
+- **Why `credit_notes` is separate from `invoices`:** Under Indian GST law, issued tax invoices (especially settled ones) cannot be silently edited or deleted. Separating `credit_notes` and `credit_note_items` models returns and tax reductions as first-class immutable documents tied to `invoices(id)` and `invoice_items(id)`, avoiding null-filled return columns or transitive invoice dependencies.
+- **Why `invoice_sequences` is separate from `invoices`:** Computing the next invoice number by scanning `invoices` causes lock contention and race conditions. A dedicated `invoice_sequences(prefix, fy, last_no)` table lets concurrent transactions increment `(prefix, fy)` atomically using `LAST_INSERT_ID(last_no + 1)` without scanning `invoices`.
+- **Why `audit_logs` is separate from operational tables:** Storing `old_values`/`new_values` JSON snapshots in `audit_logs` keeps operational tables lean in 3NF while recording `INSERT`/`UPDATE`/`DELETE` history with `changed_by` (`@app_user_id`).
 
 ---
 
-## 4. Intentional Denormalization for Audit & GST Compliance
+## 4. Justified Denormalization for Audit & GST Compliance
 
-Two deliberate design choices exist alongside 3NF:
-1. **Price & Tax Snapshot in `invoice_items` (`unit_price`, `gst_rate`, `cgst_amount`, `sgst_amount`, `igst_amount`):**
-   - If a product's `selling_price` or `gst_rate` changes next month, previously issued tax invoices **must not** change retroactively. Storing the rate and tax values at the time of billing guarantees historical audit accuracy.
-2. **Cached Header Totals in `invoices` (`subtotal`, `total_tax`, `total_amount`, `paid_amount`, `status`):**
-   - Maintained automatically by MySQL triggers (`trg_invoice_items_*` and `trg_payments_*`) so dashboard/listing queries stay fast without scanning every child table on every read, while remaining consistent inside database transactions.
+Certain redundant columns are intentionally preserved alongside 3NF and kept synchronized by database triggers or write transactions:
+
+1. **Price, Cost, & Tax Rate Snapshots (`invoice_items`, `purchase_items`, `credit_note_items`):**
+   - `invoice_items` stores `unit_price`, `discount_amount`, `gst_rate`, `taxable_amount`, `cgst_amount`, `sgst_amount`, `igst_amount`, and `line_total` at billing time.
+   - If `products.selling_price` or `products.gst_rate` changes later, historical tax invoices and filed GSTR returns **must never** change retroactively.
+2. **Derived Header Totals (`invoices`, `credit_notes`, `purchases`):**
+   - `subtotal`, `cgst_amount`, `sgst_amount`, `igst_amount`, `total_tax`, `total_amount`, `paid_amount`, and `status` are maintained automatically by MySQL triggers (`trg_invoice_items_*`, `trg_payments_*`, `trg_credit_note_items_*`, `trg_purchase_items_*`, `trg_supplier_payments_*`).
+   - This avoids aggregating child line items on every list/dashboard read while guaranteeing transactional consistency regardless of which client writes to the database.
+3. **Derived Stock Level (`products.stock_qty`):**
+   - Technically derivable as `SUM(stock_movements.change_qty)`, caching `stock_qty` on `products` (kept in sync by triggers) makes fast row-level `SELECT stock_qty ... FOR UPDATE` stock checks possible in `O(1)` during invoice checkout.
+4. **Immutable Audit JSON Snapshots (`audit_logs.old_values`, `audit_logs.new_values`):**
+   - Triggers serialize row state via `JSON_OBJECT(...)` (explicitly excluding `users.password_hash`) so historical values remain inspectable even after subsequent updates or deletions.

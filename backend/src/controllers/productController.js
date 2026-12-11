@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { withUser } = pool;
 const { AppError, sendSuccess } = require('../utils/apiResponse');
 const {
   validatePositiveId,
@@ -9,6 +10,7 @@ const {
   validateNonNegativeNumber,
   validateNonNegativeInteger,
 } = require('../utils/validators');
+const { parsePaginationAndSort, buildPaginationMeta } = require('../utils/pagination');
 
 const PRODUCT_SELECT = `
   SELECT p.*,
@@ -87,14 +89,42 @@ const listProducts = async (req, res, next) => {
       conditions.push('p.stock_qty <= p.reorder_level');
     }
 
-    let sql = PRODUCT_SELECT;
-    if (conditions.length > 0) {
-      sql += ` WHERE ${conditions.join(' AND ')}`;
-    }
-    sql += ' ORDER BY p.id DESC';
+    const { page, limit, offset, orderByClause } = parsePaginationAndSort(req.query, {
+      sortColumns: {
+        id: 'p.id',
+        name: 'p.name',
+        sku: 'p.sku',
+        selling_price: 'p.selling_price',
+        stock_qty: 'p.stock_qty',
+        gst_rate: 'p.gst_rate',
+        created_at: 'p.created_at',
+      },
+      defaultSortKey: 'id',
+      defaultOrder: 'DESC',
+      tiebreakerExpr: 'p.id',
+    });
 
-    const [rows] = await pool.query(sql, params);
-    return sendSuccess(res, { products: rows }, 'Products fetched successfully');
+    const whereClause = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : '';
+    const countSql = `
+      SELECT COUNT(*) AS total
+        FROM products p
+        INNER JOIN categories c ON c.id = p.category_id
+        ${whereClause}
+    `;
+    const dataSql = `
+      ${PRODUCT_SELECT}
+      ${whereClause}
+      ${orderByClause}
+      LIMIT ? OFFSET ?
+    `;
+
+    const [[countRows], [rows]] = await Promise.all([
+      pool.query(countSql, params),
+      pool.query(dataSql, [...params, limit, offset]),
+    ]);
+
+    const pagination = buildPaginationMeta({ page, limit, total: countRows[0]?.total });
+    return sendSuccess(res, { products: rows, pagination }, 'Products fetched successfully');
   } catch (err) {
     return next(err);
   }
@@ -130,6 +160,7 @@ const createProduct = async (req, res, next) => {
     const data = await parseProductPayload(req.body);
 
     await conn.beginTransaction();
+    await withUser(conn, req.user?.user_id);
 
     const [result] = await conn.query(
       `INSERT INTO products
@@ -170,6 +201,7 @@ const createProduct = async (req, res, next) => {
     }
     return next(err);
   } finally {
+    await withUser(conn, null).catch(() => {});
     conn.release();
   }
 };
@@ -197,6 +229,7 @@ const updateProduct = async (req, res, next) => {
     const stockDelta = data.stock_qty - existingRows[0].stock_qty;
 
     await conn.beginTransaction();
+    await withUser(conn, req.user?.user_id);
 
     await conn.query(
       `UPDATE products
@@ -249,13 +282,15 @@ const updateProduct = async (req, res, next) => {
     }
     return next(err);
   } finally {
+    await withUser(conn, null).catch(() => {});
     conn.release();
   }
 };
 
 /**
  * DELETE /api/products/:id
- * Blocks deletion if the product is used in any invoice_items row.
+ * Blocks hard deletion if the product has invoice items, credit note items, or any
+ * stock_movements apart from OPENING. Suggests deactivating instead.
  */
 const deleteProduct = async (req, res, next) => {
   const conn = await pool.getConnection();
@@ -270,20 +305,25 @@ const deleteProduct = async (req, res, next) => {
       throw new AppError('Product not found', 404);
     }
 
-    const [itemRefs] = await conn.query(
-      'SELECT COUNT(*) AS cnt FROM invoice_items WHERE product_id = ?',
-      [id],
-    );
+    const [[itemRefs], [cnRefs], [movementRefs]] = await Promise.all([
+      conn.query('SELECT COUNT(*) AS cnt FROM invoice_items WHERE product_id = ?', [id]),
+      conn.query('SELECT COUNT(*) AS cnt FROM credit_note_items WHERE product_id = ?', [id]),
+      conn.query(
+        "SELECT COUNT(*) AS cnt FROM stock_movements WHERE product_id = ? AND movement_type <> 'OPENING'",
+        [id],
+      ),
+    ]);
 
-    if (itemRefs[0].cnt > 0) {
+    if (itemRefs[0].cnt > 0 || cnRefs[0].cnt > 0 || movementRefs[0].cnt > 0) {
       throw new AppError(
-        `Cannot delete product "${existing[0].name}" because it is used in ${itemRefs[0].cnt} invoice item(s).`,
+        `Cannot delete product "${existing[0].name}" because it has invoice, credit note, or stock movement history. Deactivate the product instead.`,
         409,
       );
     }
 
     await conn.beginTransaction();
-    await conn.query('DELETE FROM stock_movements WHERE product_id = ?', [id]);
+    await withUser(conn, req.user?.user_id);
+    await conn.query("DELETE FROM stock_movements WHERE product_id = ? AND movement_type = 'OPENING'", [id]);
     await conn.query('DELETE FROM products WHERE id = ?', [id]);
     await conn.commit();
 
@@ -292,6 +332,7 @@ const deleteProduct = async (req, res, next) => {
     await conn.rollback();
     return next(err);
   } finally {
+    await withUser(conn, null).catch(() => {});
     conn.release();
   }
 };

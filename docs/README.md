@@ -22,13 +22,14 @@ A full-stack **GST Billing & Inventory Management System** built with **React (V
 
 ## 2. Database Setup (XAMPP + phpMyAdmin)
 
-1. Open the **XAMPP Control Panel** (or Manager-OSX on macOS) and start **Apache** and **MySQL**.
+1. Open the **XAMPP Control Panel** and start **Apache** and **MySQL**.
 2. Open `http://localhost/phpmyadmin` in your browser.
-3. Click the **Import** tab, select `database/schema.sql`, and click **Go**.
-   - This creates the `gst_billing` database, all **9 tables**, **triggers**, **views**, and baseline seed data.
-4. *(Optional CLI import on macOS XAMPP):*
+3. Click the **Import** tab, select `database/schema.sql` from the project root, and click **Go**.
+   - This creates the `gst_billing` database, all **17 tables**, **triggers**, **9 views** (including staff views and `v_input_tax_credit`), and baseline seed data. No separate migration step is needed for fresh installs.
+   - *(Note: `POST /api/inventory/purchase` is retained as a legacy compatibility endpoint and now routes through `purchases` and `purchase_items`.)*
+4. *(Optional CLI import from the project root using your XAMPP/MySQL `mysql` client):*
    ```bash
-   /Applications/XAMPP/xamppfiles/bin/mysql -u root < database/schema.sql
+   mysql -u root < database/schema.sql
    ```
 
 ---
@@ -85,7 +86,7 @@ A full-stack **GST Billing & Inventory Management System** built with **React (V
 
 ## 5. Run Both Servers Together (Root)
 
-From the project root directory (`/Applications/XAMPP/xamppfiles/htdocs/GST`):
+From the project root directory:
 
 ```bash
 npm run dev
@@ -121,6 +122,7 @@ GST/
 │       └── server.js
 ├── database/
 │   ├── schema.sql                    # Tables, constraints, triggers, views, baseline seed
+│   ├── migration_staff.sql           # Optional idempotent upgrade for pre-staff databases
 │   ├── test_queries.sql              # Verification queries with expected outputs
 │   └── README.md
 ├── docs/                             # Project documentation & viva prep

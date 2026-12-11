@@ -1593,8 +1593,146 @@
   background: var(--bg);
 }
 
+.report-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.report-tab {
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.report-tab:hover {
+  border-color: var(--primary);
+  color: var(--primary-dark);
+  background: var(--primary-light);
+}
+
+.report-tab-active,
+.report-tab-active:hover {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--surface);
+}
+
+.net-gst-highlight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  border-radius: 14px;
+  padding: 20px 24px;
+}
+
+.net-gst-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  align-items: center;
+}
+
+.net-gst-metric {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 14%, transparent);
+  min-width: 120px;
+}
+
+.net-gst-metric-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  opacity: 0.88;
+}
+
+.net-gst-metric-value {
+  font-size: 16px;
+  font-weight: 700;
+  margin-top: 3px;
+}
+
+.data-table tfoot td {
+  padding: 12px 16px;
+  background: var(--bg);
+  border-top: 2px solid var(--border);
+  font-weight: 700;
+  color: var(--text);
+}
+
 @media (max-width: 1024px) {
   .staff-perf-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Print-Friendly Stylesheet for Invoice Detail */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+
+  body,
+  .app-shell {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .topbar,
+  .floating-user-dock,
+  .bottom-nav-wrapper,
+  .more-menu-panel,
+  .toast-banner,
+  .no-print,
+  .modal-backdrop {
+    display: none !important;
+  }
+
+  .page-content {
+    padding: 0 !important;
+  }
+
+  .invoice-print-sheet {
+    gap: 12px !important;
+  }
+
+  .invoice-print-sheet .card {
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+    padding: 14px 16px !important;
+    break-inside: avoid;
+  }
+
+  .invoice-print-sheet .table-card {
+    padding: 0 !important;
+  }
+
+  .invoice-print-sheet .data-table th,
+  .invoice-print-sheet .data-table td {
+    padding: 7px 10px !important;
+    font-size: 12px !important;
+  }
+
+  .invoice-print-sheet .data-table th {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .invoice-print-footer {
+    font-size: 12px !important;
   }
 }

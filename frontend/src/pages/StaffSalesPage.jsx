@@ -36,7 +36,7 @@ const StaffSalesPage = () => {
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.get('/staff'), api.get('/customers')])
+    Promise.all([api.get('/staff'), api.get('/customers', { params: { limit: 100 } })])
       .then(([staffRes, custRes]) => {
         if (!active) return;
         setStaffOptions(staffRes.data?.data?.staff || []);

@@ -1,6 +1,9 @@
 const bcrypt = require('bcrypt');
 const pool = require('../config/db');
+const { withUser } = pool;
 const { AppError, sendSuccess } = require('../utils/apiResponse');
+const { clearUserAuthCache } = require('../middleware/authMiddleware');
+const { todayIST, shiftDateString } = require('../utils/dateUtils');
 const {
   validatePositiveId,
   requireString,
@@ -57,8 +60,6 @@ const escapeCsvCell = (value) => {
   return str;
 };
 
-const toIsoDate = (dateObj) => dateObj.toISOString().slice(0, 10);
-
 /**
  * GET /api/staff
  * List staff members from v_staff_summary with optional ?search= and ?status=active|inactive.
@@ -101,6 +102,7 @@ const listStaff = async (req, res, next) => {
  * Create a new cashier staff user with bcrypt-hashed password and created_by = admin's user_id.
  */
 const createStaff = async (req, res, next) => {
+  const conn = await pool.getConnection();
   try {
     const fullName = requireString(req.body?.full_name, 'Full name', 100);
     const username = requireString(req.body?.username, 'Username', 80);
@@ -119,16 +121,22 @@ const createStaff = async (req, res, next) => {
 
     const passwordHash = await bcrypt.hash(password, 10);
 
-    const [result] = await pool.query(
+    await conn.beginTransaction();
+    await withUser(conn, req.user?.user_id);
+
+    const [result] = await conn.query(
       `INSERT INTO users
         (username, full_name, email, phone, password_hash, role, is_active, created_by)
        VALUES (?, ?, ?, ?, ?, 'cashier', 1, ?)`,
       [username, fullName, email, phone, passwordHash, req.user.user_id],
     );
 
+    await conn.commit();
+
     const [rows] = await pool.query(STAFF_PROFILE_SQL, [result.insertId]);
     return sendSuccess(res, { staff: rows[0] }, 'Staff account created successfully', 201);
   } catch (err) {
+    await conn.rollback();
     if (err.code === 'ER_DUP_ENTRY') {
       const msg = String(err.sqlMessage || '').toLowerCase();
       if (msg.includes('uq_users_email') || msg.includes('email')) {
@@ -137,6 +145,9 @@ const createStaff = async (req, res, next) => {
       return next(new AppError('A user with this username already exists', 409));
     }
     return next(err);
+  } finally {
+    await withUser(conn, null).catch(() => {});
+    conn.release();
   }
 };
 
@@ -145,10 +156,11 @@ const createStaff = async (req, res, next) => {
  * Edit staff full_name, phone, and email.
  */
 const updateStaff = async (req, res, next) => {
+  const conn = await pool.getConnection();
   try {
     const id = validatePositiveId(req.params.id, 'staff ID');
 
-    const [existing] = await pool.query(
+    const [existing] = await conn.query(
       "SELECT id, role FROM users WHERE id = ? AND role = 'cashier' LIMIT 1",
       [id],
     );
@@ -160,7 +172,10 @@ const updateStaff = async (req, res, next) => {
     const phone = validateStaffPhone(req.body?.phone);
     const email = validateOptionalEmail(req.body?.email);
 
-    await pool.query(
+    await conn.beginTransaction();
+    await withUser(conn, req.user?.user_id);
+
+    await conn.query(
       `UPDATE users
           SET full_name = ?,
               phone = ?,
@@ -169,13 +184,19 @@ const updateStaff = async (req, res, next) => {
       [fullName, phone, email, id],
     );
 
+    await conn.commit();
+
     const [rows] = await pool.query(STAFF_PROFILE_SQL, [id]);
     return sendSuccess(res, { staff: rows[0] }, 'Staff profile updated successfully');
   } catch (err) {
+    await conn.rollback();
     if (err.code === 'ER_DUP_ENTRY') {
       return next(new AppError('A user with this email already exists', 409));
     }
     return next(err);
+  } finally {
+    await withUser(conn, null).catch(() => {});
+    conn.release();
   }
 };
 
@@ -184,6 +205,7 @@ const updateStaff = async (req, res, next) => {
  * Activate or deactivate a staff user (soft delete only; admin cannot deactivate themselves).
  */
 const updateStaffStatus = async (req, res, next) => {
+  const conn = await pool.getConnection();
   try {
     const id = validatePositiveId(req.params.id, 'staff ID');
 
@@ -203,7 +225,7 @@ const updateStaffStatus = async (req, res, next) => {
 
     const isActive = rawActive === true || rawActive === 1 ? 1 : 0;
 
-    const [existing] = await pool.query(
+    const [existing] = await conn.query(
       "SELECT id, full_name FROM users WHERE id = ? AND role = 'cashier' LIMIT 1",
       [id],
     );
@@ -211,10 +233,15 @@ const updateStaffStatus = async (req, res, next) => {
       throw new AppError('Staff member not found', 404);
     }
 
-    await pool.query("UPDATE users SET is_active = ? WHERE id = ? AND role = 'cashier'", [
+    await conn.beginTransaction();
+    await withUser(conn, req.user?.user_id);
+
+    await conn.query("UPDATE users SET is_active = ? WHERE id = ? AND role = 'cashier'", [
       isActive,
       id,
     ]);
+    await conn.commit();
+    clearUserAuthCache(id);
 
     const [rows] = await pool.query(STAFF_PROFILE_SQL, [id]);
     return sendSuccess(
@@ -223,7 +250,11 @@ const updateStaffStatus = async (req, res, next) => {
       isActive ? 'Staff account activated' : 'Staff account deactivated',
     );
   } catch (err) {
+    await conn.rollback();
     return next(err);
+  } finally {
+    await withUser(conn, null).catch(() => {});
+    conn.release();
   }
 };
 
@@ -232,10 +263,11 @@ const updateStaffStatus = async (req, res, next) => {
  * Admin resets a staff user's password (min 8 chars, bcrypt).
  */
 const resetStaffPassword = async (req, res, next) => {
+  const conn = await pool.getConnection();
   try {
     const id = validatePositiveId(req.params.id, 'staff ID');
 
-    const [existing] = await pool.query(
+    const [existing] = await conn.query(
       "SELECT id, username FROM users WHERE id = ? AND role = 'cashier' LIMIT 1",
       [id],
     );
@@ -248,10 +280,15 @@ const resetStaffPassword = async (req, res, next) => {
     );
     const passwordHash = await bcrypt.hash(password, 10);
 
-    await pool.query("UPDATE users SET password_hash = ? WHERE id = ? AND role = 'cashier'", [
+    await conn.beginTransaction();
+    await withUser(conn, req.user?.user_id);
+
+    await conn.query("UPDATE users SET password_hash = ? WHERE id = ? AND role = 'cashier'", [
       passwordHash,
       id,
     ]);
+    await conn.commit();
+    clearUserAuthCache(id);
 
     return sendSuccess(
       res,
@@ -259,7 +296,11 @@ const resetStaffPassword = async (req, res, next) => {
       'Staff password reset successfully',
     );
   } catch (err) {
+    await conn.rollback();
     return next(err);
+  } finally {
+    await withUser(conn, null).catch(() => {});
+    conn.release();
   }
 };
 
@@ -481,22 +522,19 @@ const getStaffPerformance = async (req, res, next) => {
       throw new AppError("period must be one of 'today', 'week', 'month', or 'custom'", 400);
     }
 
-    const now = new Date();
+    const today = todayIST();
     let fromDate = null;
     let toDate = null;
 
     if (rawPeriod === 'today') {
-      fromDate = toIsoDate(now);
-      toDate = toIsoDate(now);
+      fromDate = today;
+      toDate = today;
     } else if (rawPeriod === 'week') {
-      const startOfWeek = new Date(now);
-      startOfWeek.setDate(now.getDate() - 6);
-      fromDate = toIsoDate(startOfWeek);
-      toDate = toIsoDate(now);
+      fromDate = shiftDateString(today, -6);
+      toDate = today;
     } else if (rawPeriod === 'month') {
-      const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-      fromDate = toIsoDate(startOfMonth);
-      toDate = toIsoDate(now);
+      fromDate = `${today.slice(0, 7)}-01`;
+      toDate = today;
     } else {
       fromDate = validateDateString(req.query.from, 'from', false);
       toDate = validateDateString(req.query.to, 'to', false);

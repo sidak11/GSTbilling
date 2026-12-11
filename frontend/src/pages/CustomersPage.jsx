@@ -2,7 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import api from '../api/axios';
 import ConfirmDeleteModal from '../components/ConfirmDeleteModal';
 import { useAuth } from '../context/authContextValue';
-import { validateCustomerForm } from '../utils/validators';
+import {
+  STATE_CODE_REGEX,
+  validateCustomerForm,
+  validateGstinField,
+  validateGstinStateMatch,
+} from '../utils/validators';
 
 const EMPTY_CUSTOMER = {
   name: '',
@@ -21,6 +26,8 @@ const CustomersPage = () => {
   const { user } = useAuth();
   const isAdmin = String(user?.role || '').toLowerCase() === 'admin';
   const [customers, setCustomers] = useState([]);
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, total_pages: 1 });
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState('');
@@ -35,14 +42,17 @@ const CustomersPage = () => {
   const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
 
-  const fetchCustomers = useCallback(async (query = '') => {
+  const fetchCustomers = useCallback(async (query = '', targetPage = 1) => {
     setLoading(true);
     setPageError('');
     try {
-      const res = await api.get('/customers', {
-        params: query.trim() ? { search: query.trim() } : {},
-      });
+      const params = { page: targetPage, limit: 20 };
+      if (query.trim()) params.search = query.trim();
+      const res = await api.get('/customers', { params });
       setCustomers(res.data?.data?.customers || []);
+      setPagination(
+        res.data?.data?.pagination || { page: 1, limit: 20, total: 0, total_pages: 1 },
+      );
     } catch (err) {
       setPageError(err.response?.data?.message || 'Failed to load customers.');
     } finally {
@@ -52,10 +62,10 @@ const CustomersPage = () => {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      fetchCustomers(search);
-    }, 200);
+      fetchCustomers(search, page);
+    }, 300);
     return () => clearTimeout(timer);
-  }, [search, fetchCustomers]);
+  }, [search, page, fetchCustomers]);
 
   const openAddModal = () => {
     setEditingCustomer(null);
@@ -84,11 +94,31 @@ const CustomersPage = () => {
 
   const handleFieldChange = (e) => {
     const { name, value } = e.target;
-    setForm((prev) => ({
-      ...prev,
-      [name]: name === 'gstin' ? value.toUpperCase() : value,
-    }));
+    setForm((prev) => {
+      if (name === 'gstin') {
+        const upper = value.toUpperCase();
+        const shouldAutoFillState =
+          !prev.state_code.trim() && /^[0-9]{2}/.test(upper);
+        return {
+          ...prev,
+          gstin: upper,
+          state_code: shouldAutoFillState ? upper.slice(0, 2) : prev.state_code,
+        };
+      }
+      return {
+        ...prev,
+        [name]: value,
+      };
+    });
   };
+
+  const trimmedGstin = form.gstin.trim().toUpperCase();
+  const trimmedStateCode = form.state_code.trim();
+  const gstinInlineError = trimmedGstin.length === 15 ? validateGstinField(trimmedGstin) : '';
+  const stateMatchInlineError =
+    trimmedGstin.length >= 2 && STATE_CODE_REGEX.test(trimmedStateCode)
+      ? validateGstinStateMatch(trimmedGstin, trimmedStateCode)
+      : '';
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -101,9 +131,16 @@ const CustomersPage = () => {
     setFormError('');
     setSaving(true);
     try {
+      const normalizedGstin = form.gstin.trim() ? form.gstin.trim().toUpperCase() : null;
+      const resolvedStateCode =
+        !form.state_code.trim() && normalizedGstin
+          ? normalizedGstin.slice(0, 2)
+          : form.state_code.trim();
+
       const payload = {
         ...form,
-        gstin: form.gstin.trim() ? form.gstin.trim().toUpperCase() : null,
+        gstin: normalizedGstin,
+        state_code: resolvedStateCode,
       };
 
       if (editingCustomer) {
@@ -112,7 +149,7 @@ const CustomersPage = () => {
         await api.post('/customers', payload);
       }
       setModalOpen(false);
-      await fetchCustomers(search);
+      await fetchCustomers(search, page);
     } catch (err) {
       setFormError(err.response?.data?.message || 'Failed to save customer.');
     } finally {
@@ -127,7 +164,7 @@ const CustomersPage = () => {
     try {
       await api.delete(`/customers/${deleteTarget.id}`);
       setDeleteTarget(null);
-      await fetchCustomers(search);
+      await fetchCustomers(search, page);
     } catch (err) {
       setDeleteError(
         err.response?.data?.message || 'Unable to delete this customer.',
@@ -146,7 +183,10 @@ const CustomersPage = () => {
             className="search-input"
             placeholder="Search by name, company, GSTIN, phone, or city..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             aria-label="Search customers"
           />
         </div>
@@ -235,6 +275,32 @@ const CustomersPage = () => {
             </table>
           </div>
         )}
+
+        {!loading && pagination.total > 0 && (
+          <div className="pagination-bar">
+            <div className="muted-text">
+              Showing page {pagination.page} of {pagination.total_pages} ({pagination.total} total)
+            </div>
+            <div className="action-group">
+              <button
+                type="button"
+                className="btn-sm btn-secondary"
+                disabled={pagination.page <= 1}
+                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="btn-sm btn-secondary"
+                disabled={pagination.page >= pagination.total_pages}
+                onClick={() => setPage((prev) => prev + 1)}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {modalOpen && (
@@ -285,10 +351,11 @@ const CustomersPage = () => {
                       id="cust-gstin"
                       name="gstin"
                       maxLength={15}
-                      placeholder="27AABCA1234F1Z5"
+                      placeholder="27AABCA1234F1Z9"
                       value={form.gstin}
                       onChange={handleFieldChange}
                     />
+                    {gstinInlineError && <div className="cell-error">{gstinInlineError}</div>}
                   </div>
                   <div className="form-group">
                     <label htmlFor="cust-phone">Phone *</label>
@@ -361,6 +428,9 @@ const CustomersPage = () => {
                       onChange={handleFieldChange}
                       required
                     />
+                    {stateMatchInlineError && (
+                      <div className="cell-error">{stateMatchInlineError}</div>
+                    )}
                   </div>
                 </div>
               </div>

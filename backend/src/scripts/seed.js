@@ -4,16 +4,12 @@ const dotenv = require('dotenv');
 
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 const pool = require('../config/db');
+const { todayIST, shiftDateString, getIndianFinancialYear } = require('../utils/dateUtils');
+const { round2 } = require('../utils/money');
+const { createPurchaseInTransaction } = require('../controllers/purchaseController');
 
-const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-
-const daysAgo = (days) => {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
-};
-
-const today = daysAgo(0);
+const today = todayIST();
+const daysAgo = (days) => shiftDateString(today, -days);
 
 /**
  * Idempotent seed script:
@@ -31,10 +27,18 @@ const seedDatabase = async () => {
   try {
     // Clear existing data in dependency order before starting insert transaction
     // (invoice_items is deleted BEFORE stock_movements because its delete trigger logs RETURN rows)
+    await conn.query('DELETE FROM audit_logs');
+    await conn.query('DELETE FROM supplier_payments');
+    await conn.query('DELETE FROM purchase_items');
+    await conn.query('DELETE FROM purchases');
+    await conn.query('DELETE FROM suppliers');
+    await conn.query('DELETE FROM credit_note_items');
+    await conn.query('DELETE FROM credit_notes');
     await conn.query('DELETE FROM payments');
     await conn.query('DELETE FROM invoice_items');
     await conn.query('DELETE FROM stock_movements');
     await conn.query('DELETE FROM invoices');
+    await conn.query('DELETE FROM invoice_sequences');
     await conn.query('DELETE FROM products');
     await conn.query('DELETE FROM categories');
     await conn.query('DELETE FROM customers');
@@ -51,7 +55,14 @@ const seedDatabase = async () => {
       'invoices',
       'invoice_items',
       'payments',
+      'credit_notes',
+      'credit_note_items',
+      'suppliers',
+      'purchases',
+      'purchase_items',
+      'supplier_payments',
       'stock_movements',
+      'audit_logs',
     ]) {
       await conn.query(`ALTER TABLE ${table} AUTO_INCREMENT = 1`);
     }
@@ -72,9 +83,10 @@ const seedDatabase = async () => {
     // 2. Business Settings (Seller in Maharashtra - State Code 27)
     await conn.query(
       `INSERT INTO business_settings
-        (id, business_name, gstin, address, city, state, state_code, pincode, phone, email, invoice_prefix)
+        (id, business_name, gstin, address, city, state, state_code, pincode, phone, email, invoice_prefix, upi_id, logo, bank_details, terms_and_conditions)
        VALUES
-        (1, 'Apex Tech & Office Solutions Pvt. Ltd.', '27AABCA1234F1Z5', '402, Trade Center, Bandra Kurla Complex', 'Mumbai', 'Maharashtra', '27', '400051', '+91-22-40012345', 'billing@apextech.in', 'INV')`,
+        (1, 'Apex Tech & Office Solutions Pvt. Ltd.', '27AABCA1234F1Z9', '402, Trade Center, Bandra Kurla Complex', 'Mumbai', 'Maharashtra', '27', '400051', '+91-22-40012345', 'billing@apextech.in', 'INV', 'apextech@hdfcbank', NULL, 'HDFC Bank, BKC Branch | A/c No: 50200012345678 | IFSC: HDFC0000060', ?)`,
+      ['1. Goods once sold will not be returned without a valid GST Credit Note.\n2. All disputes subject to Mumbai jurisdiction.'],
     );
 
     // 3. Categories (4 categories)
@@ -89,11 +101,11 @@ const seedDatabase = async () => {
     // 4. Customers (8 customers: mix of state_code 27 & other states, B2B with GSTIN & B2C without GSTIN)
     const customers = [
       [1, 'Rohan Deshmukh', 'Sahyadri Digital Studio', '27AAACS5678G1Z2', 'accounts@sahyadridigital.in', '9820112233', '14, FC Road, Shivajinagar', 'Pune', 'Maharashtra', '27', '411004'],
-      [2, 'Ananya Iyer', 'Kaveri Logistics LLP', '29AABCK9012H1Z8', 'finance@kaverilogistics.in', '9845098765', '88, Indiranagar 100 Feet Road', 'Bengaluru', 'Karnataka', '29', '560038'],
-      [3, 'Vikram Malhotra', 'Capital MedTech Pvt. Ltd.', '07AAACV3456J1Z1', 'procurement@capitalmedtech.in', '9811223344', '21, Nehru Place', 'New Delhi', 'Delhi', '07', '110019'],
+      [2, 'Ananya Iyer', 'Kaveri Logistics LLP', '29AABCK9012H1ZJ', 'finance@kaverilogistics.in', '9845098765', '88, Indiranagar 100 Feet Road', 'Bengaluru', 'Karnataka', '29', '560038'],
+      [3, 'Vikram Malhotra', 'Capital MedTech Pvt. Ltd.', '07AAACV3456J1Z6', 'procurement@capitalmedtech.in', '9811223344', '21, Nehru Place', 'New Delhi', 'Delhi', '07', '110019'],
       [4, 'Meera Patel', null, null, 'meera.patel@gmail.com', '9825011223', '7, Linking Road, Bandra West', 'Mumbai', 'Maharashtra', '27', '400050'],
-      [5, 'Karan Singhania', 'Narmada Agro Traders', '24AAACN4321K1Z9', 'billing@narmadaagro.in', '9879012345', '305, CG Road, Navrangpura', 'Ahmedabad', 'Gujarat', '24', '380009'],
-      [6, 'Divya Krishnan', 'Marina Design Works', '33AAACM7890L1Z4', 'hello@marinadesign.in', '9840122334', '42, Anna Salai, Teynampet', 'Chennai', 'Tamil Nadu', '33', '600018'],
+      [5, 'Karan Singhania', 'Narmada Agro Traders', '24AAACN4321K1ZQ', 'billing@narmadaagro.in', '9879012345', '305, CG Road, Navrangpura', 'Ahmedabad', 'Gujarat', '24', '380009'],
+      [6, 'Divya Krishnan', 'Marina Design Works', '33AAACM7890L1Z2', 'hello@marinadesign.in', '9840122334', '42, Anna Salai, Teynampet', 'Chennai', 'Tamil Nadu', '33', '600018'],
       [7, 'Siddharth Joshi', null, null, 'siddharth.j@example.in', '9890011223', '12, Sitabuldi Main Road', 'Nagpur', 'Maharashtra', '27', '440012'],
       [8, 'Neha Verma', null, null, 'neha.verma@example.in', '9910055667', '19, Sector 18 Market', 'Noida', 'Uttar Pradesh', '09', '201301'],
     ];
@@ -146,32 +158,37 @@ const seedDatabase = async () => {
       products.map((p) => [p[0], { price: p[8], gstRate: p[9] }]),
     );
 
-    // 6. 15 Invoices across multiple months including today
+    // 6. 15 Invoices across multiple months including today (INV/<FY>/<seq>)
     const invoiceSpecs = [
-      { id: 1, no: 'INV-2026-0001', cust: 1, user: 1, date: '2026-09-12', due: '2026-09-27', disc: 0, payMode: 'FULL', items: [[1, 2], [2, 4]] },
-      { id: 2, no: 'INV-2026-0002', cust: 2, user: 2, date: '2026-09-24', due: '2026-10-09', disc: 0, payMode: 'FULL', items: [[3, 20], [5, 8]] },
-      { id: 3, no: 'INV-2026-0003', cust: 3, user: 1, date: '2026-10-06', due: '2026-10-21', disc: 0, payMode: 'FULL', items: [[7, 3], [4, 2]] },
-      { id: 4, no: 'INV-2026-0004', cust: 4, user: 2, date: '2026-10-18', due: '2026-11-02', disc: 0, payMode: 'FULL', items: [[1, 1], [8, 10]] },
-      { id: 5, no: 'INV-2026-0005', cust: 5, user: 1, date: '2026-10-28', due: '2026-11-12', disc: 500, payMode: 'FULL', items: [[6, 2], [2, 5]] },
-      { id: 6, no: 'INV-2026-0006', cust: 6, user: 2, date: '2026-11-04', due: '2026-11-19', disc: 0, payMode: 'PARTIAL', items: [[10, 1], [1, 2]] },
-      { id: 7, no: 'INV-2026-0007', cust: 7, user: 1, date: '2026-11-14', due: '2026-11-29', disc: 0, payMode: 'FULL', items: [[3, 15], [9, 4]] },
-      { id: 8, no: 'INV-2026-0008', cust: 8, user: 2, date: '2026-11-21', due: '2026-12-06', disc: 0, payMode: 'PARTIAL', items: [[5, 6], [2, 3]] },
-      { id: 9, no: 'INV-2026-0009', cust: 1, user: 1, date: '2026-11-28', due: '2026-12-13', disc: 0, payMode: 'FULL', items: [[7, 4], [4, 2]] },
-      { id: 10, no: 'INV-2026-0010', cust: 2, user: 2, date: '2026-12-02', due: '2026-12-17', disc: 200, payMode: 'PARTIAL', items: [[6, 2], [3, 25]] },
-      { id: 11, no: 'INV-2026-0011', cust: 3, user: 1, date: '2026-12-05', due: '2026-12-20', disc: 0, payMode: 'UNPAID', items: [[10, 2], [5, 10]] },
-      { id: 12, no: 'INV-2026-0012', cust: 4, user: 2, date: '2026-12-07', due: '2026-12-22', disc: 0, payMode: 'UNPAID', items: [[1, 2], [4, 3]] },
-      { id: 13, no: 'INV-2026-0013', cust: 5, user: 1, date: '2026-12-09', due: '2026-12-24', disc: 0, payMode: 'PARTIAL', items: [[7, 3], [8, 12]] },
-      { id: 14, no: 'INV-2026-0014', cust: 6, user: 2, date: today, due: daysAgo(-15), disc: 0, payMode: 'UNPAID', items: [[6, 2], [2, 4]] },
-      { id: 15, no: 'INV-2026-0015', cust: 1, user: 1, date: today, due: daysAgo(-15), disc: 0, payMode: 'FULL', items: [[1, 1], [3, 10], [9, 2]] },
+      { id: 1, cust: 1, user: 1, date: '2026-09-12', due: '2026-09-27', disc: 0, payMode: 'FULL', items: [[1, 2], [2, 4]] },
+      { id: 2, cust: 2, user: 2, date: '2026-09-24', due: '2026-10-09', disc: 0, payMode: 'FULL', items: [[3, 20], [5, 8]] },
+      { id: 3, cust: 3, user: 1, date: '2026-10-06', due: '2026-10-21', disc: 0, payMode: 'FULL', items: [[7, 3], [4, 2]] },
+      { id: 4, cust: 4, user: 2, date: '2026-10-18', due: '2026-11-02', disc: 0, payMode: 'FULL', items: [[1, 1], [8, 10]] },
+      { id: 5, cust: 5, user: 1, date: '2026-10-28', due: '2026-11-12', disc: 500, payMode: 'FULL', items: [[6, 2], [2, 5]] },
+      { id: 6, cust: 6, user: 2, date: '2026-11-04', due: '2026-11-19', disc: 0, payMode: 'PARTIAL', items: [[10, 1], [1, 2]] },
+      { id: 7, cust: 7, user: 1, date: '2026-11-14', due: '2026-11-29', disc: 0, payMode: 'FULL', items: [[3, 15], [9, 4]] },
+      { id: 8, cust: 8, user: 2, date: '2026-11-21', due: '2026-12-06', disc: 0, payMode: 'PARTIAL', items: [[5, 6], [2, 3]] },
+      { id: 9, cust: 1, user: 1, date: '2026-11-28', due: '2026-12-13', disc: 0, payMode: 'FULL', items: [[7, 4], [4, 2]] },
+      { id: 10, cust: 2, user: 2, date: '2026-12-02', due: '2026-12-17', disc: 200, payMode: 'PARTIAL', items: [[6, 2], [3, 25]] },
+      { id: 11, cust: 3, user: 1, date: '2026-12-05', due: '2026-12-20', disc: 0, payMode: 'UNPAID', items: [[10, 2], [5, 10]] },
+      { id: 12, cust: 4, user: 2, date: '2026-12-07', due: '2026-12-22', disc: 0, payMode: 'UNPAID', items: [[1, 2], [4, 3]] },
+      { id: 13, cust: 5, user: 1, date: '2026-12-09', due: '2026-12-24', disc: 0, payMode: 'PARTIAL', items: [[7, 3], [8, 12]] },
+      { id: 14, cust: 6, user: 2, date: today, due: daysAgo(-15), disc: 0, payMode: 'UNPAID', items: [[6, 2], [2, 4]] },
+      { id: 15, cust: 1, user: 1, date: today, due: daysAgo(-15), disc: 0, payMode: 'FULL', items: [[1, 1], [3, 10], [9, 2]] },
     ];
 
     const paymentMethods = ['UPI', 'BANK_TRANSFER', 'CARD', 'CASH', 'CHEQUE'];
+    const fyCounters = new Map();
     let paymentSeq = 1;
 
     for (const spec of invoiceSpecs) {
       const custState = customerStateMap.get(spec.cust);
       const isInterstate = custState !== '27';
       const supplyType = isInterstate ? 'INTER_STATE' : 'INTRA_STATE';
+      const fy = getIndianFinancialYear(spec.date);
+      const nextNo = (fyCounters.get(fy) || 0) + 1;
+      fyCounters.set(fy, nextNo);
+      const invoiceNumber = `INV/${fy}/${String(nextNo).padStart(4, '0')}`;
 
       await conn.query(
         `INSERT INTO invoices
@@ -179,7 +196,7 @@ const seedDatabase = async () => {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           spec.id,
-          spec.no,
+          invoiceNumber,
           spec.cust,
           spec.user,
           spec.date,
@@ -190,26 +207,47 @@ const seedDatabase = async () => {
         ],
       );
 
+      // Compute pre-discount gross amounts and distribute invoice discount proportionally
+      const itemDrafts = spec.items.map(([prodId, qty]) => {
+        const meta = productMetaMap.get(prodId);
+        const gross = round2(meta.price * qty);
+        return { prodId, qty, price: meta.price, gstRate: meta.gstRate, gross };
+      });
+      const preDiscountTotal = round2(itemDrafts.reduce((sum, it) => sum + it.gross, 0));
+
+      let allocatedDisc = 0;
       let grandTotal = 0;
 
-      for (const [prodId, qty] of spec.items) {
-        const meta = productMetaMap.get(prodId);
-        const taxable = round2(meta.price * qty);
-        const cgst = isInterstate ? 0 : round2((taxable * meta.gstRate) / 200);
-        const sgst = isInterstate ? 0 : round2((taxable * meta.gstRate) / 200);
-        const igst = isInterstate ? round2((taxable * meta.gstRate) / 100) : 0;
+      for (let idx = 0; idx < itemDrafts.length; idx += 1) {
+        const item = itemDrafts[idx];
+        let lineDisc = 0;
+        if (spec.disc > 0 && preDiscountTotal > 0) {
+          if (idx === itemDrafts.length - 1) {
+            lineDisc = round2(spec.disc - allocatedDisc);
+          } else {
+            lineDisc = Math.min(
+              item.gross,
+              round2((item.gross / preDiscountTotal) * spec.disc),
+              round2(spec.disc - allocatedDisc),
+            );
+            allocatedDisc = round2(allocatedDisc + lineDisc);
+          }
+        }
+
+        const taxable = round2(item.gross - lineDisc);
+        const cgst = isInterstate ? 0 : round2((taxable * item.gstRate) / 200);
+        const sgst = isInterstate ? 0 : round2((taxable * item.gstRate) / 200);
+        const igst = isInterstate ? round2((taxable * item.gstRate) / 100) : 0;
         const lineTotal = round2(taxable + cgst + sgst + igst);
         grandTotal = round2(grandTotal + lineTotal);
 
         await conn.query(
           `INSERT INTO invoice_items
             (invoice_id, product_id, quantity, unit_price, discount_amount, gst_rate, taxable_amount, cgst_amount, sgst_amount, igst_amount, line_total)
-           VALUES (?, ?, ?, ?, 0.00, ?, ?, ?, ?, ?, ?)`,
-          [spec.id, prodId, qty, meta.price, meta.gstRate, taxable, cgst, sgst, igst, lineTotal],
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [spec.id, item.prodId, item.qty, item.price, lineDisc, item.gstRate, taxable, cgst, sgst, igst, lineTotal],
         );
       }
-
-      grandTotal = round2(Math.max(0, grandTotal - spec.disc));
 
       if (spec.payMode === 'FULL') {
         const firstPart = round2(grandTotal * 0.6);
@@ -239,15 +277,79 @@ const seedDatabase = async () => {
       }
     }
 
+    const seqRows = Array.from(fyCounters.entries()).map(([fy, lastNo]) => ['INV', fy, lastNo]);
+    await conn.query(
+      'INSERT INTO invoice_sequences (prefix, fy, last_no) VALUES ?',
+      [seqRows],
+    );
+
+    // 7. Seed 3 Suppliers (1 intra-state Maharashtra, 2 inter-state)
+    await conn.query(
+      `INSERT INTO suppliers (id, name, gstin, phone, email, address, city, state, state_code, pincode) VALUES
+        (1, 'TechSource India Distributors', '27AAACT1122M1ZH', '9820334455', 'sales@techsource.in', '210, Lamington Road, Grant Road', 'Mumbai', 'Maharashtra', '27', '400007'),
+        (2, 'Deccan Paper & Print Mills', '29AAACS3344N1Z0', '9845112233', 'orders@deccanpaper.in', '45, Peenya Industrial Area', 'Bengaluru', 'Karnataka', '29', '560058'),
+        (3, 'NorthStar Office Ergonomics', '07AAACN5566P1ZV', '9811445566', 'billing@northstaroffice.in', '78, Okhla Phase II', 'New Delhi', 'Delhi', '07', '110020')`,
+    );
+
+    // 8. Seed 3 Purchases (triggers update stock_qty, purchase_price, stock_movements & ITC)
+    const p1 = await createPurchaseInTransaction(conn, {
+      supplierId: 1,
+      userId: 1,
+      purchaseDate: '2026-10-10',
+      supplierInvoiceNo: 'TSD/26-27/401',
+      notes: 'Intra-state IT hardware restock',
+      items: [
+        { product_id: 1, quantity: 5, unit_cost: 9200.00, gst_rate: 18 },
+        { product_id: 2, quantity: 10, unit_cost: 950.00, gst_rate: 18 },
+      ],
+    });
+    const p2 = await createPurchaseInTransaction(conn, {
+      supplierId: 2,
+      userId: 1,
+      purchaseDate: '2026-11-12',
+      supplierInvoiceNo: 'DPM/26-27/118',
+      notes: 'Inter-state paper & register stock',
+      items: [
+        { product_id: 3, quantity: 25, unit_cost: 210.00, gst_rate: 12 },
+        { product_id: 8, quantity: 20, unit_cost: 90.00, gst_rate: 5 },
+      ],
+    });
+    await createPurchaseInTransaction(conn, {
+      supplierId: 3,
+      userId: 2,
+      purchaseDate: '2026-12-03',
+      supplierInvoiceNo: 'NSO/26-27/77',
+      notes: 'Inter-state SSD & software licenses',
+      items: [
+        { product_id: 7, quantity: 6, unit_cost: 4200.00, gst_rate: 18 },
+        { product_id: 5, quantity: 10, unit_cost: 700.00, gst_rate: 18 },
+      ],
+    });
+
+    // Seed supplier payments on purchases 1 and 2 (purchase 3 remains UNPAID)
+    const [[p1Row]] = await conn.query('SELECT total_amount FROM purchases WHERE id = ?', [p1.purchaseId]);
+    await conn.query(
+      `INSERT INTO supplier_payments (purchase_id, amount, payment_date, payment_method, reference_number, notes, recorded_by)
+       VALUES (?, ?, '2026-10-15', 'BANK_TRANSFER', 'NEFT-SUP-101', 'Full settlement', 1)`,
+      [p1.purchaseId, p1Row.total_amount],
+    );
+    await conn.query(
+      `INSERT INTO supplier_payments (purchase_id, amount, payment_date, payment_method, reference_number, notes, recorded_by)
+       VALUES (?, 3500.00, '2026-11-18', 'UPI', 'UPI-SUP-202', 'Partial supplier payment', 1)`,
+      [p2.purchaseId],
+    );
+
     await conn.commit();
 
     const [[counts]] = await pool.query(`
       SELECT
         (SELECT COUNT(*) FROM users) AS users,
         (SELECT COUNT(*) FROM customers) AS customers,
+        (SELECT COUNT(*) FROM suppliers) AS suppliers,
         (SELECT COUNT(*) FROM categories) AS categories,
         (SELECT COUNT(*) FROM products) AS products,
         (SELECT COUNT(*) FROM invoices) AS invoices,
+        (SELECT COUNT(*) FROM purchases) AS purchases,
         (SELECT COUNT(*) FROM payments) AS payments,
         (SELECT COUNT(*) FROM v_low_stock) AS low_stock_alerts
     `);

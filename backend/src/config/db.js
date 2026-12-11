@@ -9,9 +9,24 @@ const pool = mysql.createPool({
   user: process.env.DB_USER || 'root',
   password: process.env.DB_PASSWORD || '',
   database: process.env.DB_NAME || 'gst_billing',
+  timezone: '+05:30',
+  dateStrings: ['DATE'],
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,
 });
+
+/**
+ * Bind the authenticated user ID to the MySQL session variable `@app_user_id`
+ * on a dedicated transaction connection so audit triggers know who made the change.
+ */
+const withUser = async (conn, userId) => {
+  const numericId = Number(userId);
+  const safeId = Number.isInteger(numericId) && numericId > 0 ? numericId : null;
+  await conn.query('SET @app_user_id = ?', [safeId]);
+  return conn;
+};
+
+pool.withUser = withUser;
 
 module.exports = pool;

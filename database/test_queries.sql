@@ -52,7 +52,7 @@ SELECT id, sku, name, stock_qty
 -- 2B. Insert a sample invoice by hand (for Customer #1, Intra-State Maharashtra, created by User #1)
 -- Expected: 1 row inserted into `invoices` with subtotal = 0.00, total_amount = 0.00, status = 'UNPAID'
 INSERT INTO invoices (invoice_number, customer_id, created_by, invoice_date, due_date, supply_type, discount_amount, notes)
-VALUES ('INV-2026-9001', 1, 1, '2026-12-11', '2026-12-26', 'INTRA_STATE', 0.00, 'Manual verification test invoice');
+VALUES ('INV/2026-27/9001', 1, 1, '2026-12-11', '2026-12-26', 'INTRA_STATE', 0.00, 'Manual verification test invoice');
 
 SET @test_invoice_id = LAST_INSERT_ID();
 
@@ -188,7 +188,7 @@ DELETE FROM customers WHERE id = @test_customer_id;
 -- ============================================================================
 
 -- 4A. Multi-table INNER JOIN: Detailed line-item breakdown with customer and product category
--- Expected: Returns 8 rows (all line items across invoices INV-2026-0001..0004)
+-- Expected: Returns 8 rows (all line items across invoices INV/2026-27/0001..0004)
 SELECT
   i.invoice_number,
   i.invoice_date,
@@ -287,7 +287,7 @@ ORDER BY total_received DESC;
 -- ============================================================================
 
 -- 6A. Invoices whose total_amount is above the overall average invoice value
--- Expected: Returns INV-2026-0001 (36580.00) and INV-2026-0002 (25076.00), since avg is ~24387.50
+-- Expected: Returns INV/2026-27/0001 (36580.00) and INV/2026-27/0002 (24994.73), since avg is ~24367.18
 SELECT
   invoice_number,
   invoice_date,

@@ -1,6 +1,9 @@
 const pool = require('../config/db');
+const { withUser } = pool;
 const { AppError, sendSuccess } = require('../utils/apiResponse');
 const { validatePositiveId, validateNonNegativeNumber } = require('../utils/validators');
+const { todayIST } = require('../utils/dateUtils');
+const { createPurchaseInTransaction } = require('./purchaseController');
 
 /**
  * GET /api/inventory
@@ -118,7 +121,8 @@ const listStockMovements = async (req, res, next) => {
 
 /**
  * POST /api/inventory/purchase
- * Record a stock purchase: increases products.stock_qty and inserts into stock_movements with movement_type = 'PURCHASE'.
+ * Legacy convenience endpoint routed through purchases + purchase_items so
+ * triggers update stock_qty, purchase_price, stock_movements, and ITC consistently.
  */
 const recordStockPurchase = async (req, res, next) => {
   const productId = Number(req.body?.product_id);
@@ -140,40 +144,41 @@ const recordStockPurchase = async (req, res, next) => {
     }
   }
 
+  let explicitSupplierId = null;
+  if (req.body?.supplier_id !== undefined && req.body?.supplier_id !== null && req.body?.supplier_id !== '') {
+    try {
+      explicitSupplierId = validatePositiveId(req.body.supplier_id, 'supplier_id');
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   const notes =
     typeof req.body?.notes === 'string' && req.body.notes.trim()
-      ? req.body.notes.trim().slice(0, 255)
+      ? req.body.notes.trim().slice(0, 500)
       : 'Stock purchase';
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
+    await withUser(conn, req.user?.user_id);
 
-    const [prodRows] = await conn.query(
-      'SELECT id, sku, name, stock_qty, purchase_price FROM products WHERE id = ? FOR UPDATE',
-      [productId],
-    );
-    if (prodRows.length === 0) {
-      throw new AppError('Selected product does not exist', 404);
+    let supplierId = explicitSupplierId;
+    if (!supplierId) {
+      const [supRows] = await conn.query('SELECT id FROM suppliers ORDER BY id ASC LIMIT 1');
+      if (supRows.length === 0) {
+        throw new AppError('Please create a supplier before recording a purchase', 400);
+      }
+      supplierId = supRows[0].id;
     }
 
-    if (unitCost !== null) {
-      await conn.query(
-        'UPDATE products SET stock_qty = stock_qty + ?, purchase_price = ? WHERE id = ?',
-        [quantity, unitCost, productId],
-      );
-    } else {
-      await conn.query('UPDATE products SET stock_qty = stock_qty + ? WHERE id = ?', [
-        quantity,
-        productId,
-      ]);
-    }
-
-    const [moveResult] = await conn.query(
-      `INSERT INTO stock_movements (product_id, change_qty, movement_type, reference_type, reference_id, notes)
-       VALUES (?, ?, 'PURCHASE', 'PURCHASE', NULL, ?)`,
-      [productId, quantity, notes],
-    );
+    const { purchaseId, purchaseNumber } = await createPurchaseInTransaction(conn, {
+      supplierId,
+      userId: req.user.user_id,
+      purchaseDate: todayIST(),
+      notes,
+      items: [{ product_id: productId, quantity, unit_cost: unitCost }],
+    });
 
     await conn.commit();
 
@@ -190,24 +195,28 @@ const recordStockPurchase = async (req, res, next) => {
       `SELECT sm.*, p.sku, p.name AS product_name, p.unit
          FROM stock_movements sm
          INNER JOIN products p ON p.id = sm.product_id
-        WHERE sm.id = ?
+        WHERE sm.reference_type = 'PURCHASE' AND sm.reference_id = ? AND sm.product_id = ?
+        ORDER BY sm.id DESC
         LIMIT 1`,
-      [moveResult.insertId],
+      [purchaseId, productId],
     );
 
     return sendSuccess(
       res,
       {
         product: updatedProdRows[0],
-        movement: movementRows[0],
+        movement: movementRows[0] || null,
+        purchase_id: purchaseId,
+        purchase_number: purchaseNumber,
       },
-      `Added ${quantity} unit(s) to "${prodRows[0].name}"`,
+      `Added ${quantity} unit(s) to "${updatedProdRows[0]?.name || 'product'}" (${purchaseNumber})`,
       201,
     );
   } catch (err) {
     await conn.rollback();
     return next(err);
   } finally {
+    await withUser(conn, null).catch(() => {});
     conn.release();
   }
 };

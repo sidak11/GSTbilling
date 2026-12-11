@@ -23,7 +23,7 @@ export const exportToCsv = (filename, columns, rows) => {
     columns.map((col) => escapeCsvCell(row[col.key])).join(','),
   );
 
-  const csvContent = [header, ...body].join('\r\n');
+  const csvContent = `\uFEFF${[header, ...body].join('\r\n')}`;
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = window.URL.createObjectURL(blob);
 

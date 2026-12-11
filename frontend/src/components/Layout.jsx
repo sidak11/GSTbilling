@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import api from '../api/axios';
 import { useAuth } from '../context/authContextValue';
 
 const PRIMARY_NAV_ITEMS = [
@@ -11,9 +12,14 @@ const PRIMARY_NAV_ITEMS = [
 
 const MORE_NAV_ITEMS = [
   { to: '/payments', label: 'Payments', icon: 'payments' },
+  { to: '/credit-notes', label: 'Credit Notes', icon: 'creditNotes' },
+  { to: '/suppliers', label: 'Suppliers', icon: 'suppliers' },
+  { to: '/purchases', label: 'Purchases', icon: 'purchases' },
   { to: '/inventory', label: 'Inventory', icon: 'inventory' },
   { to: '/app/staff', label: 'Staff', icon: 'staff', adminOnly: true },
   { to: '/reports', label: 'Reports', icon: 'reports', adminOnly: true },
+  { to: '/audit-logs', label: 'Audit Logs', icon: 'audit', adminOnly: true },
+  { to: '/business-settings', label: 'Business Settings', icon: 'settings', adminOnly: true },
 ];
 
 const PAGE_TITLES = [
@@ -24,11 +30,17 @@ const PAGE_TITLES = [
   { prefix: '/categories', title: 'Categories' },
   { prefix: '/products', title: 'Products' },
   { prefix: '/payments', title: 'Payments' },
+  { prefix: '/credit-notes', title: 'Credit Notes' },
+  { prefix: '/suppliers', title: 'Suppliers' },
+  { prefix: '/purchases/new', title: 'New Purchase' },
+  { prefix: '/purchases', title: 'Purchases' },
   { prefix: '/inventory', title: 'Inventory' },
   { prefix: '/app/staff-sales', title: 'Staff Sales Log' },
   { prefix: '/app/staff/', title: 'Staff Profile' },
   { prefix: '/app/staff', title: 'Staff Management' },
   { prefix: '/reports', title: 'Reports' },
+  { prefix: '/audit-logs', title: 'Audit Logs' },
+  { prefix: '/business-settings', title: 'Business Settings' },
 ];
 
 const NavIcon = ({ name }) => {
@@ -75,6 +87,31 @@ const NavIcon = ({ name }) => {
           <line x1="2" y1="10" x2="22" y2="10" />
         </svg>
       );
+    case 'creditNotes':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="8" y1="14" x2="16" y2="14" />
+        </svg>
+      );
+    case 'suppliers':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <rect x="1" y="3" width="15" height="13" />
+          <polygon points="16 8 20 8 23 11 23 16 16 16 16 8" />
+          <circle cx="5.5" cy="18.5" r="2.5" />
+          <circle cx="18.5" cy="18.5" r="2.5" />
+        </svg>
+      );
+    case 'purchases':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+          <line x1="3" y1="6" x2="21" y2="6" />
+          <path d="M16 10a4 4 0 0 1-8 0" />
+        </svg>
+      );
     case 'inventory':
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -90,6 +127,20 @@ const NavIcon = ({ name }) => {
           <line x1="6" y1="20" x2="6" y2="14" />
         </svg>
       );
+    case 'audit':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <polyline points="9 12 11 14 15 10" />
+        </svg>
+      );
+    case 'settings':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      );
     case 'staff':
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -97,6 +148,13 @@ const NavIcon = ({ name }) => {
           <circle cx="9" cy="7" r="4" />
           <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
           <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
+    case 'lock':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
         </svg>
       );
     case 'logout':
@@ -125,6 +183,13 @@ const Layout = () => {
   const location = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
   const [badgeHidden, setBadgeHidden] = useState(false);
+  const [pwdModalOpen, setPwdModalOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwdError, setPwdError] = useState('');
+  const [pwdSuccess, setPwdSuccess] = useState('');
+  const [pwdSaving, setPwdSaving] = useState(false);
   const navContainerRef = useRef(null);
 
   const isAdmin = String(user?.role || '').toLowerCase() === 'admin';
@@ -166,6 +231,51 @@ const Layout = () => {
     setMoreOpen(false);
     logout();
     navigate('/login', { replace: true });
+  };
+
+  const openChangePasswordModal = () => {
+    setMoreOpen(false);
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setPwdError('');
+    setPwdSuccess('');
+    setPwdModalOpen(true);
+  };
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    setPwdError('');
+    setPwdSuccess('');
+
+    if (!currentPassword) {
+      setPwdError('Current password is required.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPwdError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwdError('New password and confirmation do not match.');
+      return;
+    }
+
+    setPwdSaving(true);
+    try {
+      const res = await api.patch('/auth/change-password', {
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      setPwdSuccess(res.data?.message || 'Password updated successfully.');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (err) {
+      setPwdError(err.response?.data?.message || 'Failed to update password.');
+    } finally {
+      setPwdSaving(false);
+    }
   };
 
   return (
@@ -231,6 +341,18 @@ const Layout = () => {
             <button
               type="button"
               role="menuitem"
+              className="more-menu-item"
+              onClick={openChangePasswordModal}
+            >
+              <span className="more-menu-icon">
+                <NavIcon name="lock" />
+              </span>
+              <span>Change Password</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
               className="more-menu-item more-menu-logout"
               onClick={handleLogout}
             >
@@ -275,6 +397,85 @@ const Layout = () => {
           </button>
         </nav>
       </div>
+
+      {pwdModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="change-password-modal-title"
+        >
+          <div className="modal-card modal-card-sm">
+            <div className="modal-header">
+              <h3 id="change-password-modal-title">Change Password</h3>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setPwdModalOpen(false)}
+                disabled={pwdSaving}
+                aria-label="Close modal"
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleChangePassword} noValidate>
+              <div className="modal-body">
+                {pwdError && <div className="alert-error">{pwdError}</div>}
+                {pwdSuccess && <div className="alert-success">{pwdSuccess}</div>}
+
+                <div className="form-group">
+                  <label htmlFor="cp-current">Current Password *</label>
+                  <input
+                    id="cp-current"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="cp-new">New Password (min 8 chars) *</label>
+                  <input
+                    id="cp-new"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="cp-confirm">Confirm New Password *</label>
+                  <input
+                    id="cp-confirm"
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setPwdModalOpen(false)}
+                  disabled={pwdSaving}
+                >
+                  Close
+                </button>
+                <button type="submit" className="btn-primary btn-auto" disabled={pwdSaving}>
+                  {pwdSaving ? 'Updating...' : 'Update Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

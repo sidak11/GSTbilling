@@ -1,7 +1,9 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
+const { withUser } = pool;
 const { AppError, sendSuccess } = require('../utils/apiResponse');
+const { clearUserAuthCache } = require('../middleware/authMiddleware');
 
 /**
  * Map client role selections ('admin', 'staff', 'cashier') to database roles ('admin', 'cashier').
@@ -131,6 +133,73 @@ const getMe = async (req, res, next) => {
 };
 
 /**
+ * PATCH /api/auth/change-password
+ * Allow an authenticated user to change their own password (requires current password; min 8 chars).
+ */
+const changePassword = async (req, res, next) => {
+  let currentPassword;
+  let newPassword;
+  try {
+    currentPassword =
+      typeof req.body?.current_password === 'string' ? req.body.current_password : '';
+    newPassword =
+      typeof req.body?.new_password === 'string' ? req.body.new_password : '';
+
+    if (!currentPassword) {
+      throw new AppError('Current password is required', 400);
+    }
+    if (currentPassword.length > 200) {
+      throw new AppError('Current password must be at most 200 characters', 400);
+    }
+    if (newPassword.length < 8) {
+      throw new AppError('New password must be at least 8 characters', 400);
+    }
+    if (newPassword.length > 200) {
+      throw new AppError('New password must be at most 200 characters', 400);
+    }
+  } catch (validationErr) {
+    return next(validationErr);
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.query(
+      'SELECT id, password_hash, is_active FROM users WHERE id = ? LIMIT 1',
+      [req.user.user_id],
+    );
+
+    const user = rows[0];
+    if (!user || !user.is_active) {
+      throw new AppError('Account deactivated', 401);
+    }
+
+    const matches = await bcrypt.compare(currentPassword, user.password_hash);
+    if (!matches) {
+      throw new AppError('Current password is incorrect', 400);
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+
+    await conn.beginTransaction();
+    await withUser(conn, req.user?.user_id);
+    await conn.query('UPDATE users SET password_hash = ? WHERE id = ?', [
+      passwordHash,
+      user.id,
+    ]);
+    await conn.commit();
+    clearUserAuthCache(user.id);
+
+    return sendSuccess(res, null, 'Password updated successfully');
+  } catch (err) {
+    await conn.rollback();
+    return next(err);
+  } finally {
+    await withUser(conn, null).catch(() => {});
+    conn.release();
+  }
+};
+
+/**
  * GET /api/auth/admin-check
  * Lightweight endpoint to verify admin-only role authorization.
  */
@@ -138,4 +207,4 @@ const adminCheck = (req, res) => {
   return sendSuccess(res, { user: req.user }, 'Admin access verified');
 };
 
-module.exports = { login, getMe, adminCheck };
+module.exports = { login, getMe, changePassword, adminCheck };

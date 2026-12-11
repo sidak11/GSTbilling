@@ -1,9 +1,12 @@
 const pool = require('../config/db');
+const { withUser } = pool;
 const { AppError, sendSuccess } = require('../utils/apiResponse');
 const { validatePositiveId, validateDateString } = require('../utils/validators');
+const { todayIST } = require('../utils/dateUtils');
+const { round2 } = require('../utils/money');
+const { parsePaginationAndSort, buildPaginationMeta } = require('../utils/pagination');
 
 const ALLOWED_PAYMENT_MODES = ['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'CHEQUE'];
-const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
 /**
  * GET /api/payments/outstanding
@@ -66,7 +69,28 @@ const listPayments = async (req, res, next) => {
       params.push(toDate);
     }
 
-    let sql = `
+    const { page, limit, offset, orderByClause } = parsePaginationAndSort(req.query, {
+      sortColumns: {
+        id: 'p.id',
+        payment_date: 'p.payment_date',
+        amount: 'p.amount',
+        payment_method: 'p.payment_method',
+        invoice_number: 'i.invoice_number',
+      },
+      defaultSortKey: 'payment_date',
+      defaultOrder: 'DESC',
+      tiebreakerExpr: 'p.id',
+    });
+
+    const whereClause = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : '';
+    const countSql = `
+      SELECT COUNT(*) AS total
+        FROM payments p
+        INNER JOIN invoices i ON i.id = p.invoice_id
+        INNER JOIN customers c ON c.id = i.customer_id
+        ${whereClause}
+    `;
+    const dataSql = `
       SELECT p.*,
              p.payment_method AS mode,
              p.payment_date AS paid_on,
@@ -81,16 +105,18 @@ const listPayments = async (req, res, next) => {
         INNER JOIN invoices i ON i.id = p.invoice_id
         INNER JOIN customers c ON c.id = i.customer_id
         INNER JOIN users u ON u.id = p.recorded_by
+        ${whereClause}
+        ${orderByClause}
+       LIMIT ? OFFSET ?
     `;
 
-    if (conditions.length > 0) {
-      sql += ` WHERE ${conditions.join(' AND ')}`;
-    }
+    const [[countRows], [rows]] = await Promise.all([
+      pool.query(countSql, params),
+      pool.query(dataSql, [...params, limit, offset]),
+    ]);
 
-    sql += ' ORDER BY p.payment_date DESC, p.id DESC';
-
-    const [rows] = await pool.query(sql, params);
-    return sendSuccess(res, { payments: rows }, 'Payments fetched successfully');
+    const pagination = buildPaginationMeta({ page, limit, total: countRows[0]?.total });
+    return sendSuccess(res, { payments: rows, pagination }, 'Payments fetched successfully');
   } catch (err) {
     return next(err);
   }
@@ -112,7 +138,8 @@ const listPaymentsByInvoice = async (req, res, next) => {
               i.invoice_number,
               i.total_amount,
               i.paid_amount,
-              ROUND(i.total_amount - i.paid_amount, 2) AS balance_due,
+              COALESCE((SELECT ROUND(SUM(cn.total_amount), 2) FROM credit_notes cn WHERE cn.invoice_id = i.id), 0.00) AS credit_notes_total,
+              GREATEST(0.00, ROUND(i.total_amount - i.paid_amount - COALESCE((SELECT SUM(cn.total_amount) FROM credit_notes cn WHERE cn.invoice_id = i.id), 0.00), 2)) AS balance_due,
               i.status,
               c.name AS customer_name
          FROM invoices i
@@ -150,12 +177,19 @@ const listPaymentsByInvoice = async (req, res, next) => {
 
 /**
  * POST /api/payments
- * Record a payment against an outstanding invoice using v_outstanding for due validation.
+ * Record a payment against an outstanding invoice inside a transaction (SELECT ... FOR UPDATE).
  * Invoice status and paid_amount update automatically via DB triggers.
  */
 const recordPayment = async (req, res, next) => {
+  let invoiceId;
+  let amount;
+  let mode;
+  let paidOn;
+  let referenceNumber;
+  let notes;
+
   try {
-    const invoiceId = Number(req.body?.invoice_id);
+    invoiceId = Number(req.body?.invoice_id);
     if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
       throw new AppError('Valid invoice_id is required', 400);
     }
@@ -164,10 +198,10 @@ const recordPayment = async (req, res, next) => {
     if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
       throw new AppError('Payment amount must be greater than zero', 400);
     }
-    const amount = round2(rawAmount);
+    amount = round2(rawAmount);
 
     const rawMode = req.body?.mode ?? req.body?.payment_method ?? 'UPI';
-    const mode = String(rawMode).trim().toUpperCase();
+    mode = String(rawMode).trim().toUpperCase();
     if (!ALLOWED_PAYMENT_MODES.includes(mode)) {
       throw new AppError(
         `Payment mode must be one of: ${ALLOWED_PAYMENT_MODES.join(', ')}`,
@@ -176,40 +210,54 @@ const recordPayment = async (req, res, next) => {
     }
 
     const rawDate = req.body?.paid_on ?? req.body?.payment_date;
-    const paidOn =
-      validateDateString(rawDate, 'paid_on', false) || new Date().toISOString().slice(0, 10);
+    paidOn = validateDateString(rawDate, 'paid_on', false) || todayIST();
 
-    const referenceNumber =
+    referenceNumber =
       typeof req.body?.reference_number === 'string' && req.body.reference_number.trim()
         ? req.body.reference_number.trim().slice(0, 100)
         : null;
 
-    const notes =
+    notes =
       typeof req.body?.notes === 'string' && req.body.notes.trim()
         ? req.body.notes.trim().slice(0, 255)
         : null;
+  } catch (validationErr) {
+    return next(validationErr);
+  }
 
-    // Validate against v_outstanding view
-    const [outstandingRows] = await pool.query(
-      'SELECT invoice_id, invoice_number, balance_due, status FROM v_outstanding WHERE invoice_id = ? LIMIT 1',
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await withUser(conn, req.user?.user_id);
+
+    // Lock the invoice row to prevent concurrent overpayment race conditions
+    const [invRows] = await conn.query(
+      'SELECT id, invoice_number, total_amount, paid_amount, status FROM invoices WHERE id = ? FOR UPDATE',
       [invoiceId],
     );
 
-    if (outstandingRows.length === 0) {
-      const [invCheck] = await pool.query(
-        'SELECT id, status FROM invoices WHERE id = ? LIMIT 1',
-        [invoiceId],
-      );
-      if (invCheck.length === 0) {
-        throw new AppError('Invoice not found', 404);
-      }
-      if (invCheck[0].status === 'CANCELLED') {
-        throw new AppError('Cannot record payment for a cancelled invoice', 400);
-      }
+    if (invRows.length === 0) {
+      throw new AppError('Invoice not found', 404);
+    }
+
+    const inv = invRows[0];
+    if (inv.status === 'CANCELLED') {
+      throw new AppError('Cannot record payment for a cancelled invoice', 400);
+    }
+
+    const [cnRows] = await conn.query(
+      'SELECT COALESCE(ROUND(SUM(total_amount), 2), 0.00) AS credit_notes_total FROM credit_notes WHERE invoice_id = ?',
+      [invoiceId],
+    );
+    const creditNotesTotal = round2(cnRows[0]?.credit_notes_total || 0);
+    const dueAmount = round2(
+      Math.max(0, Number(inv.total_amount) - Number(inv.paid_amount) - creditNotesTotal),
+    );
+
+    if (dueAmount <= 0) {
       throw new AppError('Invoice is already fully paid', 400);
     }
 
-    const dueAmount = round2(outstandingRows[0].balance_due);
     if (amount > dueAmount) {
       throw new AppError(
         `Payment amount (₹${amount.toFixed(2)}) exceeds the remaining due amount (₹${dueAmount.toFixed(2)})`,
@@ -218,12 +266,14 @@ const recordPayment = async (req, res, next) => {
     }
 
     // Insert payment only — trg_payments_after_insert updates invoices.paid_amount & status
-    const [insertResult] = await pool.query(
+    const [insertResult] = await conn.query(
       `INSERT INTO payments
         (invoice_id, payment_date, amount, payment_method, reference_number, notes, recorded_by)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [invoiceId, paidOn, amount, mode, referenceNumber, notes, req.user.user_id],
     );
+
+    await conn.commit();
 
     const [paymentRows] = await pool.query(
       `SELECT p.*,
@@ -242,12 +292,13 @@ const recordPayment = async (req, res, next) => {
               invoice_number,
               total_amount,
               paid_amount,
-              ROUND(total_amount - paid_amount, 2) AS balance_due,
+              ? AS credit_notes_total,
+              GREATEST(0.00, ROUND(total_amount - paid_amount - ?, 2)) AS balance_due,
               status
          FROM invoices
         WHERE id = ?
         LIMIT 1`,
-      [invoiceId],
+      [creditNotesTotal, creditNotesTotal, invoiceId],
     );
 
     return sendSuccess(
@@ -260,7 +311,14 @@ const recordPayment = async (req, res, next) => {
       201,
     );
   } catch (err) {
+    await conn.rollback();
+    if (err.errno === 1644 || err.sqlState === '45000') {
+      return next(new AppError(err.sqlMessage || err.message, 400));
+    }
     return next(err);
+  } finally {
+    await withUser(conn, null).catch(() => {});
+    conn.release();
   }
 };
 

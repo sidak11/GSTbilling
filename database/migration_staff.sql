@@ -7,15 +7,73 @@
 
 USE gst_billing;
 
--- 1. Extend `users` table for staff management
---    Note: `full_name`, `email`, and `is_active` already exist on `users` in schema.sql,
---    and `users` primary key is `id` (INT UNSIGNED).
+-- 1. Extend `users` table for staff management (idempotent across MariaDB 10.x & MySQL 8.x)
+SET @col_full_name := (
+  SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+   WHERE TABLE_SCHEMA = DATABASE()
+     AND TABLE_NAME = 'users'
+     AND COLUMN_NAME = 'full_name'
+);
+SET @sql_full_name := IF(
+  @col_full_name = 0,
+  "ALTER TABLE users ADD COLUMN full_name VARCHAR(100) NOT NULL DEFAULT '' AFTER username",
+  'SELECT "users.full_name already exists" AS info'
+);
+PREPARE stmt_col FROM @sql_full_name;
+EXECUTE stmt_col;
+DEALLOCATE PREPARE stmt_col;
+
 ALTER TABLE users
-  ADD COLUMN IF NOT EXISTS full_name VARCHAR(100) NOT NULL DEFAULT '' AFTER username,
-  ADD COLUMN IF NOT EXISTS phone VARCHAR(15) NULL DEFAULT NULL AFTER email,
-  MODIFY COLUMN email VARCHAR(150) NULL DEFAULT NULL,
-  ADD COLUMN IF NOT EXISTS is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER role,
-  ADD COLUMN IF NOT EXISTS created_by INT UNSIGNED NULL DEFAULT NULL AFTER is_active;
+  MODIFY COLUMN email VARCHAR(150) NULL DEFAULT NULL;
+
+SET @col_phone := (
+  SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+   WHERE TABLE_SCHEMA = DATABASE()
+     AND TABLE_NAME = 'users'
+     AND COLUMN_NAME = 'phone'
+);
+SET @sql_phone := IF(
+  @col_phone = 0,
+  'ALTER TABLE users ADD COLUMN phone VARCHAR(15) NULL DEFAULT NULL AFTER email',
+  'SELECT "users.phone already exists" AS info'
+);
+PREPARE stmt_col FROM @sql_phone;
+EXECUTE stmt_col;
+DEALLOCATE PREPARE stmt_col;
+
+SET @col_is_active := (
+  SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+   WHERE TABLE_SCHEMA = DATABASE()
+     AND TABLE_NAME = 'users'
+     AND COLUMN_NAME = 'is_active'
+);
+SET @sql_is_active := IF(
+  @col_is_active = 0,
+  'ALTER TABLE users ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER role',
+  'SELECT "users.is_active already exists" AS info'
+);
+PREPARE stmt_col FROM @sql_is_active;
+EXECUTE stmt_col;
+DEALLOCATE PREPARE stmt_col;
+
+SET @col_created_by := (
+  SELECT COUNT(*)
+    FROM information_schema.COLUMNS
+   WHERE TABLE_SCHEMA = DATABASE()
+     AND TABLE_NAME = 'users'
+     AND COLUMN_NAME = 'created_by'
+);
+SET @sql_created_by := IF(
+  @col_created_by = 0,
+  'ALTER TABLE users ADD COLUMN created_by INT UNSIGNED NULL DEFAULT NULL AFTER is_active',
+  'SELECT "users.created_by already exists" AS info'
+);
+PREPARE stmt_col FROM @sql_created_by;
+EXECUTE stmt_col;
+DEALLOCATE PREPARE stmt_col;
 
 -- Add foreign key fk_users_created_by -> users(id) if not already present
 SET @fk_exists := (

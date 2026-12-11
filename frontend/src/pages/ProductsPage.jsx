@@ -24,12 +24,15 @@ const ProductsPage = () => {
   const { user } = useAuth();
   const isAdmin = String(user?.role || '').toLowerCase() === 'admin';
   const [products, setProducts] = useState([]);
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, total_pages: 1 });
   const [categories, setCategories] = useState([]);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState('');
+  const [togglingId, setTogglingId] = useState(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
@@ -60,24 +63,27 @@ const ProductsPage = () => {
     setLoading(true);
     setPageError('');
     try {
-      const params = {};
+      const params = { page, limit: 20 };
       if (search.trim()) params.search = search.trim();
       if (categoryFilter) params.category_id = categoryFilter;
       if (lowStockOnly) params.low_stock = 'true';
 
       const res = await api.get('/products', { params });
       setProducts(res.data?.data?.products || []);
+      setPagination(
+        res.data?.data?.pagination || { page: 1, limit: 20, total: 0, total_pages: 1 },
+      );
     } catch (err) {
       setPageError(err.response?.data?.message || 'Failed to load products.');
     } finally {
       setLoading(false);
     }
-  }, [search, categoryFilter, lowStockOnly]);
+  }, [page, search, categoryFilter, lowStockOnly]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       fetchProducts();
-    }, 200);
+    }, 300);
     return () => clearTimeout(timer);
   }, [fetchProducts]);
 
@@ -159,6 +165,32 @@ const ProductsPage = () => {
     }
   };
 
+  const handleToggleActive = async (product) => {
+    setPageError('');
+    setTogglingId(product.id);
+    try {
+      await api.put(`/products/${product.id}`, {
+        category_id: Number(product.category_id),
+        sku: product.sku,
+        name: product.name,
+        description: product.description || null,
+        hsn_code: product.hsn_code,
+        unit: product.unit,
+        purchase_price: Number(product.purchase_price),
+        selling_price: Number(product.selling_price),
+        gst_rate: Number(product.gst_rate),
+        stock_qty: Number(product.stock_qty),
+        reorder_level: Number(product.reorder_level),
+        is_active: product.is_active ? 0 : 1,
+      });
+      await fetchProducts();
+    } catch (err) {
+      setPageError(err.response?.data?.message || 'Failed to update product status.');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -185,14 +217,20 @@ const ProductsPage = () => {
             className="search-input"
             placeholder="Search by product name or HSN code..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             aria-label="Search products by name or HSN code"
           />
 
           <select
             className="filter-select"
             value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setPage(1);
+            }}
             aria-label="Filter by category"
           >
             <option value="">All Categories</option>
@@ -207,7 +245,10 @@ const ProductsPage = () => {
             <input
               type="checkbox"
               checked={lowStockOnly}
-              onChange={(e) => setLowStockOnly(e.target.checked)}
+              onChange={(e) => {
+                setLowStockOnly(e.target.checked);
+                setPage(1);
+              }}
             />
             Low Stock Only
           </label>
@@ -285,7 +326,9 @@ const ProductsPage = () => {
                         <div className="cell-sub">Reorder &le; {product.reorder_level}</div>
                       </td>
                       <td>
-                        {isOutOfStock ? (
+                        {!product.is_active ? (
+                          <span className="badge badge-muted">Inactive</span>
+                        ) : isOutOfStock ? (
                           <span className="badge badge-danger">Out of Stock</span>
                         ) : isLowStock ? (
                           <span className="badge badge-warning">Low Stock</span>
@@ -301,6 +344,18 @@ const ProductsPage = () => {
                             onClick={() => openEditModal(product)}
                           >
                             Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-sm btn-secondary"
+                            disabled={togglingId === product.id}
+                            onClick={() => handleToggleActive(product)}
+                          >
+                            {togglingId === product.id
+                              ? 'Saving...'
+                              : product.is_active
+                                ? 'Deactivate'
+                                : 'Activate'}
                           </button>
                           {isAdmin && (
                             <button
@@ -321,6 +376,32 @@ const ProductsPage = () => {
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {!loading && pagination.total > 0 && (
+          <div className="pagination-bar">
+            <div className="muted-text">
+              Showing page {pagination.page} of {pagination.total_pages} ({pagination.total} total)
+            </div>
+            <div className="action-group">
+              <button
+                type="button"
+                className="btn-sm btn-secondary"
+                disabled={pagination.page <= 1}
+                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="btn-sm btn-secondary"
+                disabled={pagination.page >= pagination.total_pages}
+                onClick={() => setPage((prev) => prev + 1)}
+              >
+                Next
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -483,6 +564,18 @@ const ProductsPage = () => {
                       value={form.description}
                       onChange={handleFieldChange}
                     />
+                  </div>
+                  <div className="form-group form-group-full">
+                    <label className="checkbox-filter" htmlFor="prod-active">
+                      <input
+                        id="prod-active"
+                        name="is_active"
+                        type="checkbox"
+                        checked={Boolean(form.is_active)}
+                        onChange={handleFieldChange}
+                      />
+                      Active product (available for billing)
+                    </label>
                   </div>
                 </div>
               </div>
